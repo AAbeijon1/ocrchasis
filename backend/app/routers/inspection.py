@@ -214,7 +214,7 @@ def _build_image_url(image_path: str | None) -> str | None:
     if not image_path:
         return None
     rel = os.path.relpath(image_path, OUTPUT_DIR)
-    return "/" + rel.replace("\\", "/")
+    return "/outputs/" + rel.replace("\\", "/")
 
 
 def _get_detections(data_item):
