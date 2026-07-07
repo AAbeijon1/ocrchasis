@@ -1,7 +1,9 @@
 import os
 from dotenv import load_dotenv
 
-_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if not os.path.exists(os.path.join(_PROJECT_ROOT, "frontend")):
+    _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _env_path = os.path.join(_PROJECT_ROOT, ".env")
 load_dotenv(_env_path)
 
