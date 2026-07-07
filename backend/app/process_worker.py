@@ -22,7 +22,7 @@ def log(msg):
 def _fatal_and_exit(err: str):
     log(err)
     log(traceback.format_exc())
-    print(json.dumps({"error": err, "frames": [], "total_frames": 0, "frames_saved": 0}))
+    print(json.dumps({"error": err, "frames": [], "total_frames": 0, "frames_saved": 0}), flush=True)
     sys.exit(0)
 
 
@@ -418,4 +418,4 @@ if __name__ == "__main__":
         log(traceback.format_exc())
         result = {"error": str(e), "frames": [], "total_frames": 0, "frames_saved": 0}
 
-    print(json.dumps(result))
+    print(json.dumps(result), flush=True)

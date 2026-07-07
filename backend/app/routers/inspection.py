@@ -347,7 +347,12 @@ def _process_worker(process_id: str, video_path: str, out_dir: Path, filename: s
             "--is_image", str(is_image),
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-        output = _json.loads(result.stdout) if result.stdout.strip() else {}
+        try:
+            output = _json.loads(result.stdout) if result.stdout.strip() else {}
+        except _json.JSONDecodeError:
+            log.error(f"Worker stdout (len={len(result.stdout)}): {result.stdout[:300]}")
+            log.error(f"Worker stderr: {result.stderr[:500]}")
+            raise ValueError(f"Invalid JSON from worker: {result.stdout[:200]}")
         if output.get("error"):
             raise ValueError(f"Worker error: {output['error']}")
         if result.returncode != 0:
