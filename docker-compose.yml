@@ -31,6 +31,7 @@ services:
       - UPLOAD_DIR=${UPLOAD_DIR:-uploads}
       - OUTPUT_DIR=${OUTPUT_DIR:-outputs}
       - MODEL_PATH=${MODEL_PATH:-model.pt}
+      - YOLO_CONFIG_DIR=${YOLO_CONFIG_DIR:-/tmp/ultralytics}
       - PORT=${PORT:-8000}
     ports:
       - "${PORT:-8000}:${PORT:-8000}"

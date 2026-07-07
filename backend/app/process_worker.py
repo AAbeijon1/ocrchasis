@@ -6,6 +6,13 @@ import traceback
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
+
+# Ultralytics imprime warnings a stdout — redirigimos a stderr
+_ORIG_STDOUT = sys.stdout
+sys.stdout = sys.stderr
+
+os.environ.setdefault("YOLO_CONFIG_DIR", "/tmp/ultralytics")
+
 import cv2
 import numpy as np
 from ultralytics import YOLO
@@ -19,10 +26,15 @@ def log(msg):
     print(f"[pw] [{time.strftime('%H:%M:%S')}] {msg}", file=sys.stderr, flush=True)
 
 
+def _emit(data: dict):
+    _ORIG_STDOUT.write(json.dumps(data) + "\n")
+    _ORIG_STDOUT.flush()
+
+
 def _fatal_and_exit(err: str):
     log(err)
     log(traceback.format_exc())
-    print(json.dumps({"error": err, "frames": [], "total_frames": 0, "frames_saved": 0}), flush=True)
+    _emit({"error": err, "frames": [], "total_frames": 0, "frames_saved": 0})
     sys.exit(0)
 
 
@@ -418,4 +430,4 @@ if __name__ == "__main__":
         log(traceback.format_exc())
         result = {"error": str(e), "frames": [], "total_frames": 0, "frames_saved": 0}
 
-    print(json.dumps(result), flush=True)
+    _emit(result)
