@@ -1,0 +1,419 @@
+import { useState, useCallback, useRef, useEffect } from 'react'
+import axios from 'axios'
+import API_BASE from './config.js'
+import TopBar from './components/ControlPanel.jsx'
+import InspectionView from './components/ImageViewer.jsx'
+import ResultCard from './components/ResultsPanel.jsx'
+import StatusBadge from './components/StatusPanel.jsx'
+import HistoryGrid from './components/HistoryPanel.jsx'
+import ValidateDialog from './components/ValidateDialog.jsx'
+
+export default function App() {
+  const [files, setFiles] = useState([])
+  const [processing, setProcessing] = useState(false)
+  const [error, setError] = useState(null)
+  const [progress, setProgress] = useState('')
+  const [done, setDone] = useState(false)
+
+  const [results, setResults] = useState([])
+  const [selectedIdx, setSelectedIdx] = useState(-1)
+  const [showHistory, setShowHistory] = useState(false)
+  const [historyData, setHistoryData] = useState([])
+  const [processIds, setProcessIds] = useState([])
+  const [processErrors, setProcessErrors] = useState([])
+  const [validateDialog, setValidateDialog] = useState(null)
+  const [validateLoading, setValidateLoading] = useState(false)
+  const [validateResults, setValidateResults] = useState(null)
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768)
+  const [mobileTab, setMobileTab] = useState('view')
+  const pollRef = useRef(null)
+
+  useEffect(() => {
+    const check = () => setIsMobile(window.innerWidth < 768)
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [])
+
+  const currentResult = selectedIdx >= 0 && selectedIdx < results.length
+    ? results[selectedIdx]
+    : null
+
+  const currentFrame = currentResult?.frames?.[0] || null
+
+  const isMultiple = results.length > 1 ||
+    (results.length === 1 && results[0].frames?.length > 1) ||
+    historyData.length > 1
+
+  const handleSelect = useCallback((e) => {
+    const selected = Array.from(e.target.files || [])
+    if (!selected.length) return
+    setFiles(selected)
+    setResults([])
+    setSelectedIdx(-1)
+    setError(null)
+    setDone(false)
+    setProgress('')
+    setProcessIds([])
+    setProcessErrors([])
+    setShowHistory(false)
+  }, [])
+
+  const handleProcess = useCallback(async () => {
+    if (!files.length) return
+    setProcessing(true)
+    setError(null)
+    setResults([])
+    setSelectedIdx(-1)
+    setDone(false)
+    setProgress(`Subiendo ${files.length} archivo(s)...`)
+
+    const uploads = files.map((f) => {
+      const form = new FormData()
+      form.append('file', f)
+      return axios.post(`${API_BASE}/api/v1/process-video`, form, { timeout: 60000 })
+    })
+
+    try {
+      const resp = await Promise.all(uploads)
+      const ids = resp.filter((r) => r.data.success).map((r) => r.data.process_id)
+      if (!ids.length) {
+        setError('No se pudo iniciar ningún proceso')
+        setProcessing(false)
+        return
+      }
+      setProcessIds(ids)
+      setProgress(`Procesando ${ids.length} archivo(s)...`)
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Error de conexión')
+      setProcessing(false)
+    }
+  }, [files])
+
+  useEffect(() => {
+    if (!processIds.length) return
+    let cancelled = false
+    pollRef.current = setInterval(async () => {
+      let allDone = true
+      const newResults = []
+      let totalProc = 0
+      let totalF = 0
+      const errors = []
+      let doneCount = 0
+
+      for (const pid of processIds) {
+        try {
+          const res = await axios.get(`${API_BASE}/api/v1/process/${pid}/poll`, { timeout: 5000 })
+          if (res.data.success) {
+            totalProc += res.data.frames_processed || 0
+            totalF += res.data.total_frames || 0
+            if (res.data.error) errors.push(`${pid}: ${res.data.error}`)
+            if (res.data.done) doneCount++
+            else allDone = false
+            if (res.data.frames?.length) {
+              newResults.push({
+                id: pid,
+                source: res.data.video_name || pid,
+                timestamp: new Date().toISOString(),
+                frames: res.data.frames.map((f) => ({ ...f, _sourceId: pid })),
+                match_status: res.data.frames[0]?.match_info?.match ?? res.data.frames[0]?.is_motor ?? null,
+                match_info: res.data.frames[0]?.match_info || null,
+                processing_time_ms: null,
+                confidence: res.data.frames[0]?.detections?.[0]?.bbox?.confidence ?? null,
+              })
+            }
+          }
+        } catch { }
+      }
+
+      if (!cancelled) setProcessErrors(errors)
+
+      if (!cancelled) {
+        setResults((prev) => {
+          const existingIds = new Set(prev.map((r) => r.id))
+          const unique = newResults.filter((r) => !existingIds.has(r.id))
+          if (unique.length) {
+            const merged = [...prev, ...unique]
+            setSelectedIdx(merged.length - 1)
+            return merged
+          }
+          return prev
+        })
+        const pct = totalF > 0 ? Math.round((totalProc / totalF) * 100) : 0
+        setProgress(`Procesando... ${pct}% (${doneCount}/${processIds.length} archivos, ${newResults.length} detecciones)`)
+      }
+
+      if (allDone && !cancelled) {
+        setDone(true)
+        setProgress('Completado')
+        clearInterval(pollRef.current)
+        setProcessing(false)
+        fetchHistory()
+      }
+    }, 2000)
+
+    return () => {
+      cancelled = true
+      if (pollRef.current) clearInterval(pollRef.current)
+    }
+  }, [processIds])
+
+  const fetchHistory = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API_BASE}/api/v1/results/history`, { timeout: 5000 })
+      if (res.data.success && res.data.results) {
+        setHistoryData(res.data.results)
+      }
+    } catch { }
+  }, [])
+
+  useEffect(() => { fetchHistory() }, [fetchHistory])
+
+  const handleValidate = useCallback(async (text, sourceClass) => {
+    setValidateLoading(true)
+    setValidateResults(null)
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/validate`, {
+        text,
+        class: sourceClass,
+        threshold: 0.9,
+      }, { timeout: 15000 })
+      setValidateResults(res.data)
+    } catch {
+      setValidateResults({ success: false, error: 'Error de conexion', matches: [] })
+    }
+    setValidateLoading(false)
+  }, [])
+
+  const getValidateInfo = useCallback(() => {
+    if (!currentFrame?.detections?.length) return null
+    const nmotor = currentFrame.detections.find((d) => d.class_name === 'nmotor' && d.ocr_text)
+    const net = currentFrame.detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
+    if (nmotor && net) return null
+    if (nmotor) return { text: nmotor.ocr_text, sourceClass: 'nmotor', targetLabel: 'ETIQUETA' }
+    if (net) return { text: net.ocr_text, sourceClass: 'netiqueta', targetLabel: 'MOTOR' }
+    return null
+  }, [currentFrame])
+
+  const handleReset = useCallback(() => {
+    if (pollRef.current) clearInterval(pollRef.current)
+    setFiles([])
+    setResults([])
+    setSelectedIdx(-1)
+    setError(null)
+    setProcessing(false)
+    setDone(false)
+    setProgress('')
+    setProcessIds([])
+    setShowHistory(false)
+  }, [])
+
+  const handleSelectResult = useCallback((idx) => {
+    setSelectedIdx(idx)
+  }, [])
+
+  const handleHistorySelect = useCallback((item) => {
+    const fakeResult = {
+      id: item.id,
+      source: item.source || item.id,
+      timestamp: item.timestamp,
+      frames: item.frames || [],
+      match_status: item.match_info?.match ?? item.frames?.[0]?.match_info?.match ?? item.frames?.[0]?.is_motor ?? null,
+      processing_time_ms: null,
+      confidence: item.frames?.[0]?.detections?.[0]?.bbox?.confidence ?? null,
+      match_info: item.match_info || item.frames?.[0]?.match_info || null,
+    }
+    setResults((prev) => {
+      const exists = prev.findIndex((r) => r.id === item.id)
+      if (exists >= 0) {
+        setSelectedIdx(exists)
+        return prev
+      }
+      const merged = [...prev, fakeResult]
+      setSelectedIdx(merged.length - 1)
+      return merged
+    })
+  }, [])
+
+  const historyItems = results.length > 0
+    ? [...results.map((r, i) => ({ ...r, _idx: i, _fromSession: true })), ...historyData.map((h) => ({ ...h, _idx: -1, _fromSession: false }))]
+    : historyData.map((h) => ({ ...h, _idx: -1, _fromSession: false }))
+
+  return (
+    <div className="h-screen w-screen bg-dragon-bg text-dragon-fg font-mono flex flex-col overflow-hidden">
+
+      <TopBar
+        files={files}
+        processing={processing}
+        showHistory={showHistory}
+        onSelect={handleSelect}
+        onProcess={handleProcess}
+        onReset={handleReset}
+        onToggleHistory={() => setShowHistory((s) => !s)}
+        progress={progress}
+      />
+
+      {error && (
+        <div className="mx-4 mt-2 bg-[#1a0a0a] border border-dragon-red rounded px-4 py-3 text-dragon-red text-sm">
+          ERROR: {error}
+        </div>
+      )}
+      {processErrors.length > 0 && (
+        <div className="mx-4 mt-2 bg-[#1a1200] border border-dragon-orange rounded px-4 py-3 text-dragon-orange text-sm max-h-20 overflow-y-auto">
+          {processErrors.map((e, i) => <div key={i}>{e}</div>)}
+        </div>
+      )}
+
+      {/* === DESKTOP LAYOUT (≥768px) === */}
+      {!isMobile && (
+        <div className="flex-1 flex gap-0 min-h-0 px-4 pb-4 pt-2">
+          <div className={`flex flex-col ${showHistory && isMultiple ? 'w-[65%]' : 'flex-1'} min-w-0 transition-all duration-300`}>
+            <div className="flex-1 bg-dragon-surface rounded-xl border border-dragon-border overflow-hidden relative flex items-center justify-center">
+              {processing && !currentFrame ? (
+                <div className="text-center">
+                  <div className="inline-block w-12 h-12 border-4 border-dragon-green border-t-transparent rounded-full animate-spin mb-4" />
+                  <div className="text-dragon-green text-lg tracking-widest animate-pulse">SCANNING</div>
+                  <div className="text-dragon-gray2 text-xs mt-2">{progress}</div>
+                </div>
+              ) : currentFrame ? (
+                <InspectionView imageUrl={currentFrame.image_url} detections={currentFrame.detections || []} />
+              ) : done && !currentFrame ? (
+                <div className="text-center text-dragon-gray2">
+                  <div className="text-5xl mb-3">&#128268;</div>
+                  <div className="text-lg">Sin detecciones</div>
+                  <div className="text-xs mt-1">No se detecto nmotor en los archivos</div>
+                </div>
+              ) : (
+                <div className="text-center text-dragon-gray3">
+                  <div className="text-6xl mb-3">&#9881;</div>
+                  <div className="text-lg tracking-widest">STANDBY</div>
+                  <div className="text-xs mt-1 text-dragon-gray3">Seleccione archivo(s) y presione PROCESAR</div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className={`flex flex-col gap-3 ${showHistory && isMultiple ? 'w-[35%]' : 'w-80'} min-w-0 ml-3 transition-all duration-300`}>
+            <div className="h-28 shrink-0">
+              <StatusBadge
+                matchStatus={currentFrame ? (currentFrame.detections?.some((d) => d.is_motor === false) ? false : !!currentFrame.ocr_text) : null}
+                processing={processing}
+              />
+            </div>
+            <div className="flex-1 min-h-0">
+              <ResultCard
+                result={currentFrame ? {
+                  id: currentResult?.id, source: currentResult?.source, timestamp: currentResult?.timestamp,
+                  detections: currentFrame.detections || [], processing_time_ms: currentResult?.processing_time_ms,
+                } : null}
+                processing={processing}
+              />
+            </div>
+            {done && !processing && (() => { const v = getValidateInfo(); return v ? (
+              <button onClick={() => setValidateDialog(v)}
+                className="h-9 w-full rounded-md font-bold text-[11px] tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 hover:border-dragon-blue/60 active:bg-dragon-border2 shrink-0"
+              >VALIDAR CON {v.targetLabel}</button>
+            ) : null })()}
+            {isMultiple && showHistory && (
+              <div className="h-[35%] shrink-0">
+                <HistoryGrid items={historyItems} selectedId={currentResult?.id || null} onSelect={handleHistorySelect} onRefresh={fetchHistory} />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* === MOBILE LAYOUT (<768px) === */}
+      {isMobile && (
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {mobileTab === 'view' && (
+            <div className="flex-1 px-2 pb-1 pt-1 min-h-0">
+              <div className="w-full h-full bg-dragon-surface rounded-xl border border-dragon-border overflow-hidden relative flex items-center justify-center">
+                {processing && !currentFrame ? (
+                  <div className="text-center">
+                    <div className="inline-block w-10 h-10 border-4 border-dragon-green border-t-transparent rounded-full animate-spin mb-3" />
+                    <div className="text-dragon-green text-sm tracking-widest animate-pulse">SCANNING</div>
+                    <div className="text-dragon-gray2 text-[10px] mt-1">{progress}</div>
+                  </div>
+                ) : currentFrame ? (
+                  <InspectionView imageUrl={currentFrame.image_url} detections={currentFrame.detections || []} />
+                ) : done && !currentFrame ? (
+                  <div className="text-center text-dragon-gray2">
+                    <div className="text-4xl mb-2">&#128268;</div>
+                    <div className="text-base">Sin detecciones</div>
+                  </div>
+                ) : (
+                  <div className="text-center text-dragon-gray3">
+                    <div className="text-5xl mb-2">&#9881;</div>
+                    <div className="text-base tracking-widest">STANDBY</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {mobileTab === 'details' && (
+            <div className="flex-1 overflow-y-auto px-3 pb-2 pt-1 flex flex-col gap-2">
+              <div className="h-24 shrink-0">
+                <StatusBadge
+                  matchStatus={currentFrame ? (currentFrame.detections?.some((d) => d.is_motor === false) ? false : !!currentFrame.ocr_text) : null}
+                  processing={processing}
+                />
+              </div>
+              <div className="flex-1 min-h-0">
+                <ResultCard
+                  result={currentFrame ? {
+                    id: currentResult?.id, source: currentResult?.source, timestamp: currentResult?.timestamp,
+                    detections: currentFrame.detections || [], processing_time_ms: currentResult?.processing_time_ms,
+                  } : null}
+                  processing={processing}
+                />
+              </div>
+              {done && !processing && (() => { const v = getValidateInfo(); return v ? (
+                <button onClick={() => setValidateDialog(v)}
+                  className="h-10 w-full rounded-md font-bold text-xs tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 active:bg-dragon-border2 shrink-0"
+                >VALIDAR CON {v.targetLabel}</button>
+              ) : null })()}
+            </div>
+          )}
+
+          {mobileTab === 'history' && (
+            <div className="flex-1 px-2 pb-1 pt-1 min-h-0">
+              <HistoryGrid items={historyItems} selectedId={currentResult?.id || null} onSelect={handleHistorySelect} onRefresh={fetchHistory} />
+            </div>
+          )}
+
+          <div className="flex items-stretch border-t border-dragon-border bg-dragon-surface shrink-0">
+            {[
+              { key: 'view', label: 'VIEW', icon: '\u{1F4F7}' },
+              { key: 'details', label: 'DETALLES', icon: '\u{2139}' },
+              { key: 'history', label: 'HISTORIAL', icon: '\u{1F4CB}' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setMobileTab(tab.key)}
+                className={`flex-1 flex flex-col items-center justify-center py-2 text-[10px] tracking-wider font-bold transition-colors ${
+                  mobileTab === tab.key
+                    ? 'text-dragon-green border-t-2 border-dragon-green bg-dragon-green/5'
+                    : 'text-dragon-gray3 border-t-2 border-transparent hover:text-dragon-gray2'
+                }`}
+              >
+                <span className="text-sm mb-0.5">{tab.icon}</span>
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {validateDialog && (
+        <ValidateDialog
+          info={validateDialog}
+          loading={validateLoading}
+          results={validateResults}
+          onValidate={handleValidate}
+          onClose={() => { setValidateDialog(null); setValidateResults(null) }}
+        />
+      )}
+    </div>
+  )
+}

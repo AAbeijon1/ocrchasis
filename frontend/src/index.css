@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: #181616;
+}
+::-webkit-scrollbar-thumb {
+  background: #282727;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #393836;
+}
+
+input[type="file"] {
+  display: none;
+}

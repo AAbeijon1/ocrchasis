@@ -1,0 +1,105 @@
+import os
+import sys
+import signal
+import logging
+from datetime import datetime
+from pathlib import Path
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+
+# Ensure backend/ is on sys.path for imports
+_backend_root = str(Path(__file__).resolve().parent.parent)
+if _backend_root not in sys.path:
+    sys.path.insert(0, _backend_root)
+
+from app.config import UPLOAD_DIR, OUTPUT_DIR, FRONTEND_DIR, OPENROUTER_API_KEY
+from app.database import engine, Base
+from app.routers.inspection import router as inspection_router
+from app.services.video_processor import list_streams, stop_stream
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
+log = logging.getLogger("motor-inspection")
+
+app = FastAPI(title="Motor Inspection API", version="2.0.0")
+
+_shutdown_flag = False
+
+
+def _handle_signal(signum, frame):
+    global _shutdown_flag
+    if _shutdown_flag:
+        return
+    _shutdown_flag = True
+    log.info(f"Señal {signum} recibida, apagando servidor...")
+
+
+signal.signal(signal.SIGTERM, _handle_signal)
+signal.signal(signal.SIGINT, _handle_signal)
+
+
+class RequestLogMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        origin = request.headers.get("origin", "none")
+        ua = request.headers.get("user-agent", "none")[:80]
+        log.info(f"→ {request.method} {request.url.path} from {request.client.host} origin={origin} ua={ua}")
+        try:
+            response = await call_next(request)
+        except Exception as e:
+            log.error(f"✗ {request.method} {request.url.path} error={e}")
+            raise
+        log.info(f"← {request.method} {request.url.path} status={response.status_code}")
+        return response
+
+
+app.add_middleware(RequestLogMiddleware)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(inspection_router)
+
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
+
+
+@app.on_event("startup")
+def on_startup():
+    if not OPENROUTER_API_KEY:
+        log.warning("OPENROUTER_API_KEY no configurada — OCR deshabilitado")
+    try:
+        Base.metadata.create_all(bind=engine)
+    except Exception as e:
+        log.warning(f"Database not available: {e}")
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    log.info("Apagando workers y streams...")
+    for s in list_streams():
+        stop_stream(s["stream_id"])
+    log.info("Servidor detenido.")
+
+
+@app.get("/api/v1/health")
+def health():
+    return {"status": "ok", "service": "motor-inspection-api"}
+
+
+frontend_files = StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False)
+app.mount("/", frontend_files, name="frontend")
+
+if __name__ == "__main__":
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)

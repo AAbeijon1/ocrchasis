@@ -1,0 +1,182 @@
+import base64
+import re
+import time
+import httpx
+import cv2
+import numpy as np
+
+from app.config import OPENROUTER_API_KEY, OPENROUTER_MODEL, OPENROUTER_BASE_URL
+
+
+CLASSIFY_PROMPT = (
+    "You are an industrial inspector. A green rectangle is drawn on a motorcycle engine photo. "
+    "Look at what is inside the green rectangle and classify it:\n"
+    "- MOTOR: if it is a metal surface on the engine block with characters stamped/engraved directly into the metal.\n"
+    "- ETIQUETA: if it is a paper label, sticker, barcode, cardboard box, packaging, or any printed text.\n"
+    "- FONDO: if it is a wall, window, floor, or background object with no engine parts.\n\n"
+    "Respond with ONLY one word: MOTOR, ETIQUETA, or FONDO."
+)
+
+OCR_PROMPT = (
+    "You are reading a serial number stamped on a metal engine plate. "
+    "The image shows a close-up of a motorcycle engine block. "
+    "There is a green rectangle marking the area with the stamped serial number. "
+    "Read the alphanumeric characters that are physically engraved or stamped into the metal. "
+    "These characters are usually on two lines.\n"
+    "Respond with ONLY the serial number characters. Example: 152FMH 26A75691\n"
+    "If you cannot read any characters, respond with an empty string."
+)
+
+
+def _image_to_data_url(image_bytes: bytes) -> str:
+    b64 = base64.b64encode(image_bytes).decode("utf-8")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def _prepare_crop(frame, bbox):
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = bbox["x1"], bbox["y1"], bbox["x2"], bbox["y2"]
+    bw, bh = x2 - x1, y2 - y1
+    pad_x = int(bw * 0.15)
+    pad_y = int(bh * 0.15)
+    cx1 = max(0, x1 - pad_x)
+    cy1 = max(0, y1 - pad_y)
+    cx2 = min(w, x2 + pad_x)
+    cy2 = min(h, y2 + pad_y)
+    crop = frame[cy1:cy2, cx1:cx2].copy()
+    cv2.rectangle(crop, (x1 - cx1, y1 - cy1), (x2 - cx1, y2 - cy1), (0, 255, 0), 3)
+    ch, cw = crop.shape[:2]
+    scale = 1280 / max(ch, cw) if max(ch, cw) > 1280 else 1.0
+    if scale < 1.0:
+        crop = cv2.resize(crop, (int(cw * scale), int(ch * scale)))
+    _, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return _image_to_data_url(buf.tobytes())
+
+
+def _call_model(system_prompt, user_text, data_url, max_tokens=64, retries=3):
+    payload = {
+        "model": OPENROUTER_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_text},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ],
+        "max_tokens": max_tokens,
+        "temperature": 0,
+    }
+    last_exc = None
+    for attempt in range(retries):
+        try:
+            with httpx.Client(timeout=120) as client:
+                resp = client.post(
+                    f"{OPENROUTER_BASE_URL}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                return (data["choices"][0]["message"].get("content") or "").strip()
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, httpx.HTTPStatusError) as e:
+            last_exc = e
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+    raise last_exc
+
+
+def classify_bbox(frame: np.ndarray, bbox: dict) -> str:
+    if not OPENROUTER_API_KEY:
+        return "ETIQUETA"
+    data_url = _prepare_crop(frame, bbox)
+    result = _call_model(
+        CLASSIFY_PROMPT,
+        "Classify what is inside the green rectangle: MOTOR, ETIQUETA, or FONDO.",
+        data_url,
+        max_tokens=16,
+    )
+    upper = result.upper().strip()
+    if "MOTOR" in upper:
+        return "MOTOR"
+    if "FONDO" in upper:
+        return "FONDO"
+    return "ETIQUETA"
+
+
+def read_motor_number(frame: np.ndarray, bbox: dict) -> str:
+    if not OPENROUTER_API_KEY:
+        return ""
+    data_url = _prepare_crop(frame, bbox)
+    result = _call_model(
+        OCR_PROMPT,
+        "Read the serial number stamped on the metal plate inside the green rectangle. "
+        "Respond with ONLY the alphanumeric characters.",
+        data_url,
+        max_tokens=64,
+    )
+    clean = result.replace("\n", " ").strip()
+    if len(clean) > 30:
+        return ""
+    if len(set(clean.replace(" ", ""))) <= 2 and len(clean) > 5:
+        return ""
+    if re.match(r"^[0-9]+$", clean.replace(" ", "")):
+        return ""
+    return clean
+
+
+def inspect_bbox(frame: np.ndarray, bbox: dict) -> dict:
+    classification = classify_bbox(frame, bbox)
+    if classification != "MOTOR":
+        return {"is_motor": False, "motor_number": "", "raw": classification}
+    motor_number = read_motor_number(frame, bbox)
+    return {"is_motor": True, "motor_number": motor_number, "raw": "MOTOR: " + motor_number}
+
+
+def extract_motor_number(frame: np.ndarray, bbox: dict) -> str:
+    result = inspect_bbox(frame, bbox)
+    return result["motor_number"] if result["is_motor"] else ""
+
+
+LABEL_OCR_PROMPT = (
+    "You are reading a paper label or sticker attached to a motorcycle engine. "
+    "The image shows a white or light-gray label with printed text and possibly a barcode. "
+    "Read ALL the alphanumeric text visible on the label (model numbers, serial numbers, etc.). "
+    "Ignore the barcode lines and read only the human-readable characters.\n"
+    "Respond with ONLY the text characters. "
+    "If you cannot read any characters, respond with an empty string."
+)
+
+
+def read_label_text(frame: np.ndarray, bbox: dict) -> str:
+    if not OPENROUTER_API_KEY:
+        return ""
+    data_url = _prepare_crop(frame, bbox)
+    result = _call_model(
+        LABEL_OCR_PROMPT,
+        "Read all text printed on the label inside the green rectangle.",
+        data_url,
+        max_tokens=64,
+    )
+    clean = result.replace("\n", " ").strip()
+    if len(clean) > 50:
+        return ""
+    return clean
+
+
+def extract_text(image_bytes: bytes) -> str:
+    if not OPENROUTER_API_KEY:
+        return ""
+    data_url = _image_to_data_url(image_bytes)
+    return _call_model(
+        "You are an OCR assistant. Extract exact alphanumeric characters. "
+        "Respond with ONLY the text, nothing else.",
+        "Read the text in this image.",
+        data_url,
+        max_tokens=64,
+    )

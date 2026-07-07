@@ -1,0 +1,16 @@
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.git
+.gitignore
+.gitkeep
+backend/uploads/
+backend/outputs/
+outputs_test/
+backend/*.log
+*.log
+.env
+**/*.md
+frontend/android/
+frontend/.env
+frontend/node_modules/

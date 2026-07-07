@@ -1,0 +1,9 @@
+{
+  "appId": "com.LaEmilia.motorinspection",
+  "appName": "MotorInspection",
+  "webDir": "dist",
+  "server": {
+    "cleartext": false,
+    "hostname": "motor-inspection.local"
+  }
+}

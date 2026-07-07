@@ -1,0 +1,604 @@
+# DIAGRAMA DE ARQUITECTURA - MOTOR INSPECTION (REGLAS DE ORO)
+
+```
+========================================================================================================
+                                  MOTOR INSPECTION - ARQUITECTURA COMPLETA
+========================================================================================================
+
+                                    ┌──────────────────────────────────┐
+                                    │          USUARIO                │
+                                    │  (Web / App Android / Cámara)   │
+                                    └──────────┬───────────────────────┘
+                                               │
+                          ┌────────────────────┼────────────────────┐
+                          │                    │                    │
+                    Subir foto          Subir video        Cámara en vivo
+                          │                    │                    │
+                          ▼                    ▼                    ▼
+               ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+               │  POST /inspect   │  │POST /process-    │  │POST /stream/start│
+               │  (sincrónico)    │  │video (asíncrono) │  │ (streaming vivo) │
+               └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
+                        │                     │                     │
+                        ▼                     ▼                     ▼
+               ╔══════════════════════════════════════════════════════════════╗
+               ║               FASTAPI - main.py (puerto 8000)              ║
+               ║  - Middleware: CORS, RequestLogMiddleware                   ║
+               ║  - Sirve /uploads, /outputs, / (frontend dist)             ║
+               ║  - Startup: Base.metadata.create_all (crea tablas DB)      ║
+               ║  - Validación: warning si OPENROUTER_API_KEY vacía         ║
+               ║  - Endpoints: /api/v1/*                                    ║
+               ╚══════════════════════════════════════════════════════════════╝
+                               │                    │                    │
+                               ▼                    ▼                    ▼
+                    ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+                    │  inspection.py   │  │  process_worker  │  │ video_processor  │
+                    │  (routers)       │  │  (subprocess)    │  │ (streaming)      │
+                    └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
+                             │                     │                     │
+                             ▼                     ▼                     ▼
+                    ╔════════════════════════════════════════════════════════╗
+                    ║              PROCESAMIENTO CENTRAL                    ║
+                    ║                                                      ║
+                    ║  1. YOLO Detector   (yolo_detector.py)               ║
+                    ║  2. OpenRouter OCR  (openrouter_ocr.py)              ║
+                    ╚════════════════════════════════════════════════════════╝
+                                               │
+                                               ▼
+                    ┌─────────────────────────────────────────────────────┐
+                    │              POSTGRESQL - inspection_records        │
+                    │  (database.py + models.py)                         │
+                    └─────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         FLUJO DETALLADO: DETECCIÓN DE MOTOR
+========================================================================================================
+
+  ┌──────────┐
+  │  ENTRADA  │  IMAGEN o VIDEO (frame)
+  │           │
+  └─────┬─────┘
+        │
+        ▼
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║        YOLO_DETECTOR.PY - DETECCIÓN DE OBJETOS                ║
+  ╚══════════════════════════════════════════════════════════════════╝
+        │
+        │  Modelo: YOLOv8 (model.pt) - clases entrenadas: nmotor, netiqueta
+        │  Confianza mínima global: DETECTION_CONFIDENCE = 0.20
+        │  (thread-safe con threading.local())
+        │
+        ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  detect(image, class_conf=None)                             │
+  │                                                             │
+  │  1. model(image, conf=DETECTION_CONFIDENCE, verbose=False)  │
+  │  2. Por cada detección:                                     │
+  │     - Extrae: x1, y1, x2, y2, label, confidence             │
+  │     - Si class_conf[label] existe y conf < umbral → SKIP    │
+  │     - Crea BoundingBox Pydantic                             │
+  │  3. Retorna lista[BoundingBox]                              │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║     FILTROS POST-DETECCIÓN (en process_worker.py)              ║
+  ╚══════════════════════════════════════════════════════════════════╝
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  NMS (Non-Maximum Suppression) - iou_thresh=0.5            │
+  │                                                             │
+  │  1. Agrupa por clase                                        │
+  │  2. Ordena por confianza descendente                        │
+  │  3. Por cada box, si IoU con alguno ya aceptado < 0.5 → OK  │
+  │     Si IoU >= 0.5 con alguno mejor → descarta (duplicado)   │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  FILTROS ESPECÍFICOS POR CLASE                              │
+  │                                                             │
+  │  ┌─ ¿label == "nmotor"? ─┐                                  │
+  │  │       │                │                                 │
+  │  │       ▼ SI             │                                 │
+  │  │  ┌──────────────┐     │                                 │
+  │  │  │ bw < 40  ?   │──SI→│  SKIP (muy pequeño)             │
+  │  │  │ bh < 40  ?   │     │                                 │
+  │  │  └──────┬───────┘     │                                 │
+  │  │         │ NO          │                                 │
+  │  │         ▼             │                                 │
+  │  │  ┌──────────────┐     │                                 │
+  │  │  │ area < 5000? │──SI→│  SKIP (área muy pequeña)        │
+  │  │  └──────┬───────┘     │                                 │
+  │  │         │ NO          │                                 │
+  │  │         ▼             │                                 │
+  │  │  ┌──────────────┐     │                                 │
+  │  │  │ ratio > 5 ?  │──SI→│  SKIP (aspect ratio extremo)    │
+  │  │  │ (bw/bh)      │     │                                 │
+  │  │  └──────┬───────┘     │                                 │
+  │  │         │ NO          │                                 │
+  │  │         ▼             │                                 │
+  │  │    [ACEPTADO]         │                                 │
+  │  │                       │                                 │
+  │  ├─ ¿label == "netiqueta"?                                  │
+  │  │       │                                                  │
+  │  │       ▼ SI                                               │
+  │  │  ┌──────────────┐                                        │
+  │  │  │ bw < 20  ?   │──SI→  SKIP (muy pequeño)              │
+  │  │  │ bh < 20  ?   │                                        │
+  │  │  └──────┬───────┘                                        │
+  │  │         │ NO                                             │
+  │  │         ▼                                                │
+  │  │  ┌──────────────────┐                                    │
+  │  │  │ brillo promedio   │                                    │
+  │  │  │ < 80 (oscura)?   │──SI→  SKIP (no es etiqueta)       │
+  │  │  └──────┬───────────┘                                    │
+  │  │         │ NO                                             │
+  │  │         ▼                                                │
+  │  │    [ACEPTADO]  (fondo blanco/gris = etiqueta válida)     │
+  │  │                                                          │
+  │  └─ otro label ──→ [ACEPTADO sin filtros]                  │
+  │         │                                                   │
+  │         ▼                                                   │
+  │    [ACEPTADO sin filtros]                                   │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║     SELECCIÓN DEL MEJOR CANDIDATO nmotor                       ║
+  ╚══════════════════════════════════════════════════════════════════╝
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  De todas las detecciones nmotor filtradas:                 │
+  │  → Selecciona la de MAYOR confianza (max confidence)        │
+  │                                                             │
+  │  NOTA: Si no hay nmotor → se detiene aquí (sin resultado)   │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║     DECISIÓN: ¿HACER OCR O NO?                                ║
+  ╚══════════════════════════════════════════════════════════════════╝
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  ¿best.confidence >= OCR_MIN_CONFIDENCE (0.05)?             │
+  │                                                             │
+  │       │                            │                        │
+  │       │ SI                         │ NO                     │
+  │       ▼                            ▼                        │
+  │  [HACER OCR]                  [SKIP OCR]                     │
+  │                               is_motor = False              │
+  │                               ocr_text = ""                 │
+  │                               ────── ▶ FRAME NO VÁLIDO      │
+  │                               (sin texto OCR)               │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║        OPENROUTER_OCR.PY - CLASIFICACIÓN + LECTURA            ║
+  ╚══════════════════════════════════════════════════════════════════╝
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  PREPARACIÓN DEL CROP                                      │
+  │                                                             │
+  │  1. Toma bbox del nmotor                                    │
+  │  2. Aplica padding 15% (pad_x = bw * 0.15)                  │
+  │  3. Recorta la imagen (con bordes clamp)                    │
+  │  4. Dibuja rectángulo verde en el crop                      │
+  │  5. Redimensiona si max(h,w) > 1280 (mantiene aspecto)      │
+  │  6. Codifica a JPEG calidad 90                              │
+  │  7. Convierte a data URL (base64)                           │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  PASO 1: CLASIFICACIÓN (classify_bbox)                     │
+  │                                                             │
+  │  Prompt: "Clasifica lo que hay dentro del rectángulo       │
+  │           verde: MOTOR, ETIQUETA o FONDO"                   │
+  │                                                             │
+  │  Modelo: qwen/qwen3-vl-30b-a3b-instruct (OpenRouter)       │
+  │  Temperatura: 0  │  Max tokens: 16                          │
+  │                                                             │
+  │       │                │                │                   │
+  │       ▼                ▼                ▼                   │
+  │   ┌──────┐       ┌──────────┐      ┌───────┐               │
+  │   │MOTOR │       │ETIQUETA  │      │ FONDO │               │
+  │   └──┬───┘       └────┬─────┘      └───┬───┘               │
+  │      │                │                │                    │
+  │      ▼                ▼                ▼                    │
+  │  Continúa        is_motor=False   is_motor=False            │
+  │  al paso 2       ocr_text=""       ocr_text=""              │
+  │                   ──▶ FRAME INVÁLIDO ──▶ FRAME INVÁLIDO    │
+  │                                                             │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  PASO 2: LECTURA DEL SERIAL (read_motor_number)            │
+  │                                                             │
+  │  Prompt: "Lee el serial number estampado en la placa       │
+  │           metálica dentro del rectángulo verde"             │
+  │                                                             │
+  │  Temperatura: 0  │  Max tokens: 64                         │
+  │                                                             │
+  │  POST-PROCESAMIENTO:                                       │
+  │  - Reemplaza \n por espacios                                │
+  │  - Si len > 30 → vacío (texto muy largo = basura)          │
+  │  - Si chars únicos <= 2 y len > 5 → vacío (ruido repetitivo│
+  │  - Si solo dígitos → vacío (no es serial alfanumérico)     │
+  │                                                             │
+  │       │                          │                          │
+  │       │ texto válido            │ vacío / inválido          │
+  │       ▼                          ▼                          │
+  │  is_motor=True               is_motor=True                  │
+  │  ocr_text=serial             ocr_text=""                    │
+  │  ──▶ FRAME VÁLIDO            ──▶ FRAME SIN TEXTO           │
+  │                                                             │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  PASO 3: LECTURA DE ETIQUETA (read_label_text)             │
+  │  (Ejecutado en /inspect y process_worker)                  │
+  │                                                             │
+  │  Prompt: "Lee el texto impreso en la etiqueta / sticker    │
+  │           pegada en el motor"                               │
+  │  Temperatura: 0  │  Max tokens: 64                         │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║     POST-PROCESAMIENTO Y ALMACENAMIENTO                        ║
+  ╚══════════════════════════════════════════════════════════════════╝
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  ¿FRAME VÁLIDO? (oc_text != "")                             │
+  │       │                            │                        │
+  │       │ SI                         │ NO                     │
+  │       ▼                            ▼                        │
+  │  [GUARDAR FRAME]             [DESCARTAR FRAME]              │
+  │  - Dibuja bbox verde                                         │
+  │  - Texto OCR en amarillo                                    │
+  │  - Guarda frame_{n}.jpg                                    │
+  │  - Escribe en opencv.txt                                    │
+  │  - Agrega a lista de resultados                             │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  GUARDAR EN BASE DE DATOS (inspection_records)             │
+  │                                                             │
+  │  - id (UUID)         - timestamp                            │
+  │  - source             - stream_id (nullable)                │
+  │  - image_path / json_path                                   │
+  │  - detections_json    - chasis_text (OCR result)            │
+  │  - label_text         - match_status (chasis vs label)      │
+  │  - confidence         - processing_time_ms                  │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  RESPUESTA AL FRONTEND                                      │
+  │                                                             │
+  │  {                                                          │
+  │    success: true,                                           │
+  │    data: { id, timestamp, source, image_url,                │
+  │            detections: [{class_name, bbox, ocr_text}],      │
+  │            chasis_text, match_status,                       │
+  │            confidence, processing_time_ms }                 │
+  │  }                                                          │
+  └─────────────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         FLUJO ESPECÍFICO: VIDEO (ASÍNCRONO)
+========================================================================================================
+
+  ┌────────────┐
+  │ VIDEO MP4  │
+  └──────┬─────┘
+         │
+         ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  POST /process-video                                        │
+  │                                                             │
+  │  1. Guarda video en uploads/{process_id}{ext}               │
+  │  2. Crea out_dir = outputs/{filename}_{timestamp}           │
+  │  3. Crea registro en _active_processes (en memoria)         │
+  │  4. Encola en PROCESS_QUEUE                                 │
+  │  5. Responde inmediatamente con process_id                  │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  QUEUE WORKER (thread daemon)                               │
+  │                                                             │
+  │  Toma items de la cola y los delega a:                      │
+  │  → subprocess: process_worker.py                            │
+  │    (proceso separado para no bloquear la API)               │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  PROCESS_WORKER.PY (subprocess independiente)              │
+  │                                                             │
+  │  1. Abre video con OpenCV                                   │
+  │  2. Obtiene fps y total_frames                              │
+  │  3. SAMPLING: toma 1 frame por segundo (frame_interval=fps) │
+  │                                                             │
+  │  4. VENTANAS TEMPORALES (window_size = fps * 3):           │
+  │     Divide los frames sampleados en ventanas de 3 segundos │
+  │     ┌─────┬─────┬─────┬─────┬─────┬─────┬─────┐            │
+  │     │ W0  │ W1  │ W2  │ W3  │ W4  │ W5  │ ... │            │
+  │     │ 3s  │ 3s  │ 3s  │ 3s  │ 3s  │ 3s  │     │            │
+  │     └─────┴─────┴─────┴─────┴─────┴─────┴─────┘            │
+  │                                                             │
+  │  5. Por cada ventana:                                       │
+  │     - Corre YOLO en todos los frames de la ventana          │
+  │     - Si hay nmotor, guarda el de MAYOR confianza           │
+  │     - Corre OCR en ese mejor frame                          │
+  │     - Si no es motor real → FALSE POSITIVE → descarta       │
+  │     - Si es motor válido → guarda frame                     │
+  │                                                             │
+  │  6. Devuelve JSON con frames detectados                     │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  POLLING (cada 2s desde el frontend)                       │
+  │                                                             │
+  │  GET /process/{process_id}/poll                             │
+  │  → Verifica si el worker terminó                            │
+  │  → Devuelve frames disponibles parcialmente                 │
+  │  → done=true cuando el worker terminó                       │
+  └─────────────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         FLUJO ESPECÍFICO: STREAMING EN VIVO
+========================================================================================================
+
+  ┌──────────────┐
+  │ Cámara IP /  │
+  │ RTSP / Video │
+  └──────┬───────┘
+         │
+         ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  POST /stream/start  { source: "rtsp://...", interval: 2 } │
+  │                                                             │
+  │  → Crea stream_id                                          │
+  │  → Lanza thread (daemon) que:                               │
+  │      1. Abre cv2.VideoCapture(source)                       │
+  │      2. Bucle infinito:                                     │
+  │         - Lee frame                                         │
+  │         - Corre YOLO detect                                 │
+  │         - Para cada detección: corre OCR (extract_text)    │
+  │           NOTA: usa extract_text() sobre el crop PIL,      │
+  │           NO inspect_bbox() (sin clasificación MOTOR/       │
+  │           ETIQUETA/FONDO)                                   │
+  │         - Guarda resultado en _active_streams[latest]       │
+  │         - Sleep(interval)                                   │
+  │      3. Si status=stopping, sale del bucle                  │
+  └─────────────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         REGLAS DE ORO - VALIDACIONES CLAVE
+========================================================================================================
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 1: CONFIANZA MÍNIMA DE DETECCIÓN                                                   │
+  │                                                                                            │
+  │   DETECTION_CONFIDENCE = 0.20  →  YOLO ignora detecciones con confianza menor a 20%        │
+  │                                                                                            │
+  │   class_conf={"netiqueta": 0.20} → Para netiqueta se exige 20% de confianza (endpoint      │
+  │   /inspect). Esto evita falsos positivos en etiquetas.                                     │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 2: UMBRAL DE OCR                                                                    │
+  │                                                                                            │
+  │   OCR_MIN_CONFIDENCE = 0.05  → Solo se ejecuta el OCR si la detección nmotor tiene         │
+  │   confianza >= 5%. Por debajo se asume que es un falso positivo y se omite.                │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 3: FILTROS FÍSICOS DEL DETECTADO nmotor (process_worker.py)                         │
+  │                                                                                            │
+  │   ┌──────────────┐    ┌───────────────┐    ┌──────────────────┐                           │
+  │   │ bw >= 40 px  │    │ bh >= 40 px   │    │ area >= 5000 px  │                           │
+  │   │ (ancho mín)  │    │ (alto mínimo) │    │ (área mínima)    │                           │
+  │   └──────────────┘    └───────────────┘    └──────────────────┘                           │
+  │   ┌──────────────────┐                                                                     │
+  │   │ aspect ratio <=5 │  max(bw,bh)/min(bw,bh) <= 5  (evita detecciones muy alargadas)    │
+  │   └──────────────────┘                                                                     │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 4: CLASIFICACIÓN POR IA (OpenRouter)                                                │
+  │                                                                                            │
+  │   El modelo de visión clasifica el contenido del bbox en 3 categorías:                     │
+  │   - MOTOR    → superficie metálica con caracteres estampados → CONTINÚA                    │
+  │   - ETIQUETA → sticker, papel, código de barras           → DESCARTA (no es motor)         │
+  │   - FONDO    → pared, ventana, fondo                      → DESCARTA (no es motor)         │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 5: POST-PROCESAMIENTO DE OCR                                                        │
+  │                                                                                            │
+  │   Si el OCR devuelve texto:                                                                │
+  │   - Longitud > 30 caracteres → DESCARTA (texto basura)                                     │
+  │   - Conjunto de caracteres únicos <= 2 y largo > 5 → DESCARTA (ruido repetitivo)           │
+  │   - Solo dígitos numéricos → DESCARTA (serial debe ser alfanumérico)                       │
+  │   - Si pasa todos los filtros → SE ACEPTA COMO SERIAL VÁLIDO                               │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 6: FALSE POSITIVE DETECTION (solo en video)                                         │
+  │                                                                                            │
+  │   Si el OCR se ejecutó (conf >= 0.05) pero la clasificación no es MOTOR:                   │
+  │   → Se marca como FALSE POSITIVE                                                            │
+  │   → El frame NO se guarda                                                                  │
+  │   → Se registra en log como "Window X: FALSE POSITIVE, skipping frame"                     │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 7: MATCH CHASIS vs ETIQUETA (la "Regla de Oro" final)                              │
+  │                                                                                            │
+  │   Si se detectaron tanto nmotor (chasis) como netiqueta:                                   │
+  │   → Compara: chasis_text.strip() == netiqueta_text.strip()                                 │
+  │   → Si coinciden → match_status = true  (OK)                                               │
+  │   → Si no coinciden → match_status = false (NG)                                            │
+  │   → Si falta alguno → match_status = None (sin determinar)                                 │
+  │                                                                                            │
+  │   En el frontend se muestra OK (verde) o NG (rojo) con efecto glow.                       │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         MAPA DE ARCHIVOS Y SUS RESPONSABILIDADES
+========================================================================================================
+
+  ┌──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  RAÍZ DEL PROYECTO                                                                                  │
+  ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │                                                                                                      │
+  │  .gitignore               → Exclusiones para git (evita subir .env, __pycache__, node_modules, *.pt) │
+  │  .env                     → Variables de entorno (DB, OpenRouter API key, modelo, umbrales)          │
+  │  model.pt                 → Modelo YOLOv8 entrenado (clases: nmotor, netiqueta)                      │
+  │  start.bat                → Script de inicio (backend + frontend en una terminal)                    │
+  │                                                                                                      │
+  ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │  BACKEND (backend/)                                                                                  │
+  ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │                                                                                                      │
+  │  .env.example             → Plantilla con placeholders para crear el .env raíz                       │
+  │  requirements.txt         → Dependencias Python (fastapi, ultralytics, opencv, httpx, etc.)          │
+  │                                                                                                      │
+  │  app/                                                                                                │
+  │  ├── __init__.py          → Package vacío                                                            │
+  │  ├── main.py              → FastAPI app: servidor, middlewares, CORS, archivos estáticos, startup    │
+  │  ├── config.py            → Config: carga .env raíz, define DATABASE_URL, OPENROUTER_*, umbrales     │
+  │  ├── database.py          → Engine SQLAlchemy, SessionLocal, get_db(), Base declarativa              │
+  │  ├── models.py            → InspectionRecord (SQLAlchemy model): id, timestamp, detecciones, OCR,    │
+  │  │                          stream_id (nullable)                                                      │
+  │  ├── schemas.py           → Pydantic schemas: BoundingBox, DetectionResult, InspectionResult, etc.  │
+  │  ├── process_worker.py    → Worker independiente (subprocess) para procesar video pesado             │
+  │  │                          - NMS, filtros físicos, ventanas temporales, OCR                         │
+  │  │                                                                                                   │
+  │  ├── routers/                                                                                        │
+  │  │   └── inspection.py    → TODOS los endpoints API:                                                 │
+  │  │        POST /inspect              → Análisis sincrónico de imagen (o primer frame de video)       │
+  │  │        POST /process-video        → Inicia procesamiento asíncrono de video                       │
+  │  │        GET  /process/{id}/poll    → Polling de proceso asíncrono                                  │
+  │  │        GET  /results              → Historial paginado desde DB (skip/limit)                      │
+  │  │        GET  /results/history      → Historial desde DB con fallback a carpeta outputs             │
+  │  │        GET  /results/{id}         → Detalle de un resultado                                       │
+  │  │        POST /results/clear        → Borra historial                                               │
+  │  │        POST /validate             → Busca coincidencias de texto OCR en el historial              │
+  │  │        POST /stream/start         → Inicia streaming en vivo                                      │
+  │  │        POST /stream/{id}/stop     → Detiene streaming                                             │
+  │  │        GET  /stream/{id}/latest   → Último resultado del stream                                   │
+  │  │        GET  /streams              → Lista streams activos                                         │
+  │  │        GET  /debug/test-detect    → Debug: test de detección en imágenes de prueba                │
+  │  │                                                                                                   │
+  │  └── services/                                                                                       │
+  │      ├── yolo_detector.py      → Wrapper thread-safe de YOLO: carga modelo una vez por hilo,         │
+  │      │                          detect(image) → lista[BoundingBox] filtrados por confianza            │
+  │      ├── openrouter_ocr.py     → OCR con IA vía OpenRouter:                                          │
+  │      │                          - classify_bbox: clasifica MOTOR/ETIQUETA/FONDO                       │
+  │      │                          - read_motor_number: lee serial estampado                            │
+  │      │                          - read_label_text: lee texto de etiquetas (netiqueta)                 │
+  │      │                          - inspect_bbox: combina clasificación + lectura                       │
+  │      │                          - extract_text: OCR genérico (usado en streaming)                     │
+  │      └── video_processor.py    → Streaming en vivo:                                                  │
+  │                                 - start_stream: lanza thread que captura frames de cámara            │
+  │                                 - stop_stream, get_stream, list_streams                              │
+  │                                 - _process_frame: YOLO + extract_text genérico por frame             │
+  │                                 - _save_result: guarda frame + resultado JSON                        │
+  │                                                                                                      │
+  │  scripts/                           → Scripts utilitarios (ejecución manual)                         │
+  │  ├── __init__.py                    → Package vacío                                                  │
+  │  ├── scan_nmotor.py                 → Escanea carpeta de imágenes buscando nmotor                    │
+  │  ├── analyze_confidence.py          → Analiza confianzas del modelo en múltiples carpetas            │
+  │  ├── test_detect.py                 → Test unificado: YOLO + OCR sobre imagen o video                │
+  │  │   Uso: python scripts/test_detect.py <ruta> [--conf 0.20] [--ocr]                                │
+  │  └── test_compare.py                → Compara detección por path vs cv2.imread (consistencia)        │
+  │                                                                                                      │
+  │  tests/                              → Tests automatizados                                           │
+  │  └── fixtures/                       → Archivos de test (imágenes, videos)                           │
+  │      ├── test.jpg                                                                                    │
+  │      ├── test3.mp4                                                                                   │
+  │      └── GOPR2241_1fps.mp4                                                                          │
+  │                                                                                                      │
+  ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │  FRONTEND (frontend/)                                                                                │
+  ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │                                                                                                      │
+  │  .env                      → VITE_API_URL (IP del backend en desarrollo)                             │
+  │  .env.example              → Plantilla con placeholders para crear frontend/.env                     │
+  │  index.html                → HTML entry point (Motor Inspection HMI)                                 │
+  │  package.json              → Dependencias: React 18, Vite 6, Tailwind, Axios, Capacitor              │
+  │  vite.config.js            → Vite config: proxy /api, /uploads, /outputs → backend:8000             │
+  │  tailwind.config.js        → Tema oscuro: colores dragon (panel, surface, ok-bright, ng-bright)     │
+  │  postcss.config.js         → PostCSS con Tailwind y Autoprefixer                                     │
+  │  capacitor.config.json     → Config Capacitor: appId=com.LaEmilia.motorinspection                    │
+  │                                                                                                      │
+  │  src/                                                                                                │
+  │  ├── main.jsx              → Entry point React                                                       │
+  │  ├── index.css             → Tailwind directives + scrollbar styling                                 │
+  │  ├── config.js             → API_BASE = VITE_API_URL || window.location.origin                       │
+  │  ├── App.jsx               → Componente principal: estado global, polling, orquestación              │
+  │  └── components/                                                                                     │
+  │      ├── ControlPanel.jsx  → TopBar: selector archivos, cámara, PROCESAR, RESET, HISTORIAL           │
+  │      ├── ImageViewer.jsx   → Canvas con detecciones dibujadas (bbox + OCR character grid)           │
+  │      ├── ResultsPanel.jsx  → Panel lateral: muestra detecciones, confianza, tiempos                  │
+  │      ├── StatusPanel.jsx   → Badge grande: OK (verde glow) / NG (rojo glow) / STANDBY / SCANNING     │
+  │      ├── HistoryPanel.jsx  → Grid de thumbnails con match info, botón LIMPIAR                        │
+  │      └── ValidateDialog.jsx → Diálogo: busca coincidencias de OCR en el historial                    │
+  │                                                                                                      │
+  │  dist/                     → Frontend compilado (build Vite)                                         │
+  │  android/                  → Proyecto Capacitor Android                                              │
+  │                                                                                                      │
+  └──────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         CAPA DE CONFIGURACIÓN (.env)
+========================================================================================================
+
+  El proyecto utiliza un archivo .env en la raíz para toda la configuración sensible
+  o variable entre entornos. No se hardcodean API keys ni rutas absolutas.
+
+  ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  .env (RAÍZ DEL PROYECTO)       → Cargado por backend/app/config.py via load_dotenv()        │
+  │                                                                                               │
+  │    DATABASE_URL                 → Conexión a PostgreSQL                                       │
+  │    OPENROUTER_API_KEY           → API key para OCR por visión (NO hardcodeada)                │
+  │    OPENROUTER_MODEL             → Modelo de visión (default: qwen/qwen3-vl-30b-a3b-instruct) │
+  │    MODEL_PATH                   → Ruta al modelo YOLO                                         │
+  │    DETECTION_CONFIDENCE         → Umbral global de confianza (0.20)                           │
+  │    OCR_MIN_CONFIDENCE           → Umbral mínimo para ejecutar OCR (0.05)                      │
+  │    UPLOAD_DIR / OUTPUT_DIR      → Directorios de uploads y resultados                         │
+  │    STREAM_FRAME_INTERVAL        → Intervalo entre frames en streaming (2.0s)                  │
+  │                                                                                               │
+  │  frontend/.env (FRONTEND)       → Cargado por Vite en desarrollo                             │
+  │                                                                                               │
+  │    VITE_API_URL                 → URL del backend (ej: http://localhost:8000)             │
+  │                                                                                               │
+  │  backend/.env.example           → Plantilla documentada para crear el .env raíz               │
+  │  frontend/.env.example          → Plantilla documentada para crear frontend/.env              │
+  └───────────────────────────────────────────────────────────────────────────────────────────────┘
+
+========================================================================================================
+                         NOTAS DE SEGURIDAD Y BUENAS PRÁCTICAS
+========================================================================================================
+
+  - La API key de OpenRouter se lee SOLO desde .env, nunca hardcodeada en código
+  - El .env está en .gitignore para evitar commits accidentales
+  - Si OPENROUTER_API_KEY está vacía, el OCR se deshabilita silenciosamente (no crashea)
+  - config.py usa load_dotenv() con ruta explícita al .env raíz (sin ambigüedad)
+  - El frontend usa VITE_API_URL con fallback a window.location.origin (mismo origen)
+```
