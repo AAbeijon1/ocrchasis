@@ -20,6 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Download model from Google Drive (seeded in image, no host volume needed)
+RUN pip install --no-cache-dir gdown==5.2.0
+RUN gdown 1CMJQwos3WfMvpc1p24DG_EmHL36Hdx-8 -O model.pt
+
 # Backend code
 COPY backend/ .
 

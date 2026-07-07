@@ -38,7 +38,6 @@ services:
     volumes:
       - uploads_data:/app/uploads
       - outputs_data:/app/outputs
-      - ./model.pt:/app/model.pt:ro
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "${PORT:-8000}", "--workers", "2"]
 
 volumes:
