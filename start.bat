@@ -7,8 +7,11 @@ echo  Motor Inspection - Iniciando servicios
 echo ========================================
 echo.
 
-echo [BACKEND] Arrancando API en http://localhost:8000
-start /B python backend\app\main.py > backend\server.log 2>&1
+for /f "tokens=1,* delims==" %%a in ('findstr /b "PORT=" .env ^| findstr /v "^#"') do set PORT=%%b
+if "%PORT%"=="" set PORT=8000
+
+echo [BACKEND] Arrancando API en http://localhost:%PORT%
+start /B python backend\app\main.py
 
 timeout /t 3 /nobreak >nul
 

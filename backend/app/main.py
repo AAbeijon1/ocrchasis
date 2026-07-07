@@ -15,7 +15,7 @@ _backend_root = str(Path(__file__).resolve().parent.parent)
 if _backend_root not in sys.path:
     sys.path.insert(0, _backend_root)
 
-from app.config import UPLOAD_DIR, OUTPUT_DIR, FRONTEND_DIR, OPENROUTER_API_KEY
+from app.config import UPLOAD_DIR, OUTPUT_DIR, FRONTEND_DIR, OPENROUTER_API_KEY, PORT
 from app.database import engine, Base
 from app.routers.inspection import router as inspection_router
 from app.services.video_processor import list_streams, stop_stream
@@ -102,4 +102,4 @@ frontend_files = StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False)
 app.mount("/", frontend_files, name="frontend")
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("app.main:app", host="0.0.0.0", port=PORT, reload=True)
