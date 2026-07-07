@@ -24,12 +24,12 @@ services:
     environment:
       - DATABASE_URL=postgresql://postgres:postgres@db:5432/motor_inspection
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:${PORT:-8000}"
     volumes:
       - uploads_data:/app/uploads
       - outputs_data:/app/outputs
       - ./model.pt:/app/model.pt:ro
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "${PORT:-8000}", "--workers", "2"]
 
 volumes:
   pgdata:

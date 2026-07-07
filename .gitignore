@@ -36,3 +36,13 @@ outputs_test/
 .idea/
 *.swp
 *.swo
+
+# Cache
+.atl/
+backend/.vite/
+
+# Android build artifacts
+frontend/android/.gradle/
+frontend/android/capacitor-cordova-android-plugins/build/
+frontend/android/app/build/
+frontend/android/build/
