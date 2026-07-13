@@ -625,4 +625,13 @@
    -   automáticamente a Git (https://git.example.com/usuario/ocrchasis).
    -   El usuario solo debe proporcionar su token de Git cuando se le pida.
    -   Luego, deploy en Docker: git pull && docker compose up -d --build
+   -
+   - **DESARROLLO LOCAL (start.bat)**
+   -
+   -   Para probar cambios localmente antes de deployar:
+   -   1. Iniciar PostgreSQL: docker compose up -d db
+   -      (levanta solo la DB, mapeada al puerto 5480 del host)
+   -   2. Ejecutar: .\start.bat
+   -      (arranca backend en http://localhost:8005 y frontend en http://localhost:5173)
+   -   3. Si no se usa Docker, instalar PostgreSQL local y ajustar DATABASE_URL en .env
 ```
