@@ -629,9 +629,11 @@
    - **DESARROLLO LOCAL (start.bat)**
    -
    -   Para probar cambios localmente antes de deployar:
-   -   1. Iniciar PostgreSQL: docker compose up -d db
-   -      (levanta solo la DB, mapeada al puerto 5480 del host)
+   -   1. PostgreSQL portátil en %USERPROFILE%\srv\pgsql (incluido en el proyecto)
+   -      - Ejecutar: start_pg.bat  (inicia PostgreSQL si no está corriendo)
+   -      - Puerto: 5432, usuario: postgres, password: postgres
+   -      - Base de datos: motor_inspection (se crea automáticamente al conectar)
    -   2. Ejecutar: .\start.bat
-   -      (arranca backend en http://localhost:8005 y frontend en http://localhost:5173)
-   -   3. Si no se usa Docker, instalar PostgreSQL local y ajustar DATABASE_URL en .env
+   -      (arranca PostgreSQL + backend en http://localhost:8005 + frontend en http://localhost:5173)
+   -   3. Alternativa con Docker: docker compose up -d db y luego .\start.bat
 ```

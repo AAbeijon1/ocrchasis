@@ -2,6 +2,8 @@
 cd /d "%~dp0"
 title Motor Inspection
 
+call start_pg.bat
+
 echo ========================================
 echo  Motor Inspection - Iniciando servicios
 echo ========================================
