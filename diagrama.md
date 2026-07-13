@@ -613,9 +613,16 @@
                          NOTAS DE SEGURIDAD Y BUENAS PRÁCTICAS
 ========================================================================================================
 
-  - La API key de OpenRouter se lee SOLO desde .env, nunca hardcodeada en código
-  - El .env está en .gitignore para evitar commits accidentales
-  - Si OPENROUTER_API_KEY está vacía, el OCR se deshabilita silenciosamente (no crashea)
-  - config.py usa load_dotenv() con ruta explícita al .env raíz (sin ambigüedad)
-  - El frontend usa VITE_API_URL con fallback a window.location.origin (mismo origen)
+   - La API key de OpenRouter se lee SOLO desde .env, nunca hardcodeada en código
+   - El .env está en .gitignore para evitar commits accidentales
+   - Si OPENROUTER_API_KEY está vacía, el OCR se deshabilita silenciosamente (no crashea)
+   - config.py usa load_dotenv() con ruta explícita al .env raíz (sin ambigüedad)
+   - El frontend usa VITE_API_URL con fallback a window.location.origin (mismo origen)
+   -
+   - **WORKFLOW: Actualización de código**
+   -
+   -   Cada vez que se soliciten cambios, se editan los archivos y se suben
+   -   automáticamente a Git (https://git.example.com/usuario/ocrchasis).
+   -   El usuario solo debe proporcionar su token de Git cuando se le pida.
+   -   Luego, deploy en Docker: git pull && docker compose up -d --build
 ```
