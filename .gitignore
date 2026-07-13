@@ -22,9 +22,11 @@ Thumbs.db
 *.pt
 *.pth
 
-# Uploads/outputs locales
+# Uploads/outputs locales (modo bind mount Docker)
 backend/uploads/
 backend/outputs/
+data/uploads/
+data/outputs/
 outputs_test/
 
 # Logs

@@ -1,6 +1,7 @@
 import os
 import sys
 import signal
+import time
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from sqlalchemy import text
 
 # Ensure backend/ is on sys.path for imports
 _backend_root = str(Path(__file__).resolve().parent.parent)
@@ -79,10 +81,27 @@ app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 def on_startup():
     if not OPENROUTER_API_KEY:
         log.warning("OPENROUTER_API_KEY no configurada — OCR deshabilitado")
-    try:
-        Base.metadata.create_all(bind=engine)
-    except Exception as e:
-        log.warning(f"Database not available: {e}")
+
+    log.info("Data dirs: UPLOAD_DIR=%s  OUTPUT_DIR=%s", UPLOAD_DIR, OUTPUT_DIR)
+    if os.path.isdir(OUTPUT_DIR):
+        n = len(list(Path(OUTPUT_DIR).iterdir()))
+        log.info("OUTPUT_DIR tiene %d entradas previas (historial persistido)", n)
+    else:
+        log.info("OUTPUT_DIR no existe aún — se creará al procesar")
+
+    for attempt in range(10):
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            Base.metadata.create_all(bind=engine)
+            log.info("Database connected and tables ready")
+            break
+        except Exception as e:
+            log.warning(f"Database not available (attempt {attempt+1}/10): {e}")
+            if attempt < 9:
+                time.sleep(2)
+            else:
+                log.error("Database unreachable after 10 attempts")
 
 
 @app.on_event("shutdown")

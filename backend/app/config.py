@@ -14,10 +14,13 @@ DATABASE_URL = os.getenv(
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "qwen/qwen3-vl-30b-a3b-instruct")
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-UPLOAD_DIR = os.getenv("UPLOAD_DIR", "uploads")
-OUTPUT_DIR = os.getenv("OUTPUT_DIR", "outputs")
-MODEL_PATH = os.getenv("MODEL_PATH", os.path.join(_PROJECT_ROOT, "model.pt"))
-FRONTEND_DIR = os.path.join(_PROJECT_ROOT, "frontend", "dist")
+
+# Always resolve to absolute paths so volumes map reliably in Docker
+_DATA_DIR = os.environ.get("DATA_DIR", os.path.join(_PROJECT_ROOT, "data"))
+UPLOAD_DIR = os.path.abspath(os.getenv("UPLOAD_DIR", os.path.join(_DATA_DIR, "uploads")))
+OUTPUT_DIR = os.path.abspath(os.getenv("OUTPUT_DIR", os.path.join(_DATA_DIR, "outputs")))
+MODEL_PATH = os.path.abspath(os.getenv("MODEL_PATH", os.path.join(_PROJECT_ROOT, "model.pt")))
+FRONTEND_DIR = os.path.abspath(os.path.join(_PROJECT_ROOT, "frontend", "dist"))
 DETECTION_CONFIDENCE = float(os.getenv("DETECTION_CONFIDENCE", "0.20"))
 OCR_MIN_CONFIDENCE = float(os.getenv("OCR_MIN_CONFIDENCE", "0.05"))
 STREAM_FRAME_INTERVAL = float(os.getenv("STREAM_FRAME_INTERVAL", "2.0"))

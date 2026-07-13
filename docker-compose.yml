@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: motor_inspection
       POSTGRES_USER: postgres
@@ -13,32 +14,33 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
   app:
     build: .
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
     environment:
       - DATABASE_URL=postgresql://postgres:postgres@db:5432/motor_inspection
+      - DATA_DIR=/app/data
+      - UPLOAD_DIR=/app/data/uploads
+      - OUTPUT_DIR=/app/data/outputs
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-qwen/qwen3-vl-30b-a3b-instruct}
       - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.20}
       - OCR_MIN_CONFIDENCE=${OCR_MIN_CONFIDENCE:-0.05}
       - STREAM_FRAME_INTERVAL=${STREAM_FRAME_INTERVAL:-2.0}
-      - UPLOAD_DIR=${UPLOAD_DIR:-uploads}
-      - OUTPUT_DIR=${OUTPUT_DIR:-outputs}
-      - MODEL_PATH=${MODEL_PATH:-model.pt}
-      - YOLO_CONFIG_DIR=${YOLO_CONFIG_DIR:-/tmp/ultralytics}
+      - MODEL_PATH=${MODEL_PATH:-/app/model.pt}
+      - YOLO_CONFIG_DIR=/tmp/ultralytics
       - PORT=${PORT:-8000}
     ports:
       - "${PORT:-8000}:${PORT:-8000}"
     volumes:
-      - uploads_data:/app/uploads
-      - outputs_data:/app/outputs
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "${PORT:-8000}", "--workers", "2"]
+      - uploads_data:/app/data/uploads
+      - outputs_data:/app/data/outputs
 
 volumes:
   pgdata:
