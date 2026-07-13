@@ -22,12 +22,13 @@
                         │                     │                     │
                         ▼                     ▼                     ▼
                ╔══════════════════════════════════════════════════════════════╗
-               ║               FASTAPI - main.py (puerto 8000)              ║
-               ║  - Middleware: CORS, RequestLogMiddleware                   ║
-               ║  - Sirve /uploads, /outputs, / (frontend dist)             ║
-               ║  - Startup: Base.metadata.create_all (crea tablas DB)      ║
-               ║  - Validación: warning si OPENROUTER_API_KEY vacía         ║
-               ║  - Endpoints: /api/v1/*                                    ║
+                ║               FASTAPI - main.py (puerto 8000)              ║
+                ║  - Middleware: CORS, RequestLogMiddleware                   ║
+                ║  - Sirve /uploads, /outputs, / (frontend dist)             ║
+                ║  - Startup: retry DB (10 intentos x 2s), crea tablas      ║
+                ║  - Log de entradas previas en OUTPUT_DIR (persistencia)    ║
+                ║  - Validación: warning si OPENROUTER_API_KEY vacía         ║
+                ║  - Endpoints: /api/v1/*                                    ║
                ╚══════════════════════════════════════════════════════════════╝
                                │                    │                    │
                                ▼                    ▼                    ▼
@@ -458,6 +459,18 @@
   │   En el frontend se muestra OK (verde) o NG (rojo) con efecto glow.                       │
   └────────────────────────────────────────────────────────────────────────────────────────────┘
 
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │  REGLA 8: PERSISTENCIA DE DATOS EN DOCKER                                                  │
+  │                                                                                            │
+  │   Para que el historial sobreviva a reinicios del contenedor:                              │
+  │   → DATA_DIR=/app/data → base única de datos persistentes                                  │
+  │   → UPLOAD_DIR y OUTPUT_DIR son SIEMPRE rutas absolutas                                   │
+  │   → Volúmenes named en docker-compose: uploads_data, outputs_data                          │
+  │   → main.py: retry loop (10 intentos x 2s) para DB startup                                │
+  │   → restart: unless-stopped en ambos servicios                                             │
+  │   → NO usar docker compose down -v (borra volúmenes)                                       │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+
 ========================================================================================================
                          MAPA DE ARCHIVOS Y SUS RESPONSABILIDADES
 ========================================================================================================
@@ -469,6 +482,8 @@
   │  .gitignore               → Exclusiones para git (evita subir .env, __pycache__, node_modules, *.pt) │
   │  .env                     → Variables de entorno (DB, OpenRouter API key, modelo, umbrales)          │
   │  model.pt                 → Modelo YOLOv8 entrenado (clases: nmotor, netiqueta)                      │
+  │  docker-compose.yml       → Orquestación: app + postgres, restart unless-stopped, volumenes datos   │
+  │  Dockerfile               → Multi-stage build: frontend (node) + backend (python)                    │
   │  start.bat                → Script de inicio (backend + frontend en una terminal)                    │
   │                                                                                                      │
   ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
@@ -481,7 +496,8 @@
   │  app/                                                                                                │
   │  ├── __init__.py          → Package vacío                                                            │
   │  ├── main.py              → FastAPI app: servidor, middlewares, CORS, archivos estáticos, startup    │
-  │  ├── config.py            → Config: carga .env raíz, define DATABASE_URL, OPENROUTER_*, umbrales     │
+  │  ├── config.py            → Config: carga .env raíz, DATA_DIR, paths absolutos (UPLOAD_DIR,          │
+  │  │                          OUTPUT_DIR), umbrales DETECTION_CONFIDENCE, OCR_MIN_CONFIDENCE             │
   │  ├── database.py          → Engine SQLAlchemy, SessionLocal, get_db(), Base declarativa              │
   │  ├── models.py            → InspectionRecord (SQLAlchemy model): id, timestamp, detecciones, OCR,    │
   │  │                          stream_id (nullable)                                                      │
@@ -575,13 +591,14 @@
   ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
   │  .env (RAÍZ DEL PROYECTO)       → Cargado por backend/app/config.py via load_dotenv()        │
   │                                                                                               │
+  │    DATA_DIR                     → Base de datos (default: data/) → se resuelve en paths       │
   │    DATABASE_URL                 → Conexión a PostgreSQL                                       │
   │    OPENROUTER_API_KEY           → API key para OCR por visión (NO hardcodeada)                │
   │    OPENROUTER_MODEL             → Modelo de visión (default: qwen/qwen3-vl-30b-a3b-instruct) │
-  │    MODEL_PATH                   → Ruta al modelo YOLO                                         │
+  │    MODEL_PATH                   → Ruta al modelo YOLO (siempre absoluta)                      │
   │    DETECTION_CONFIDENCE         → Umbral global de confianza (0.20)                           │
   │    OCR_MIN_CONFIDENCE           → Umbral mínimo para ejecutar OCR (0.05)                      │
-  │    UPLOAD_DIR / OUTPUT_DIR      → Directorios de uploads y resultados                         │
+  │    UPLOAD_DIR / OUTPUT_DIR      → Siempre absolutos (resueltos sobre DATA_DIR por defecto)    │
   │    STREAM_FRAME_INTERVAL        → Intervalo entre frames en streaming (2.0s)                  │
   │                                                                                               │
   │  frontend/.env (FRONTEND)       → Cargado por Vite en desarrollo                             │
