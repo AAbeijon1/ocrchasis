@@ -26,6 +26,10 @@ export default function App() {
   const [validateResults, setValidateResults] = useState(null)
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768)
   const [mobileTab, setMobileTab] = useState('view')
+  const [validationStep, setValidationStep] = useState(null)
+  const [etiquetaText, setEtiquetaText] = useState('')
+  const [validationResult, setValidationResult] = useState(null)
+  const [validationError, setValidationError] = useState(null)
   const pollRef = useRef(null)
 
   useEffect(() => {
@@ -44,6 +48,8 @@ export default function App() {
     (results.length === 1 && results[0].frames?.length > 1) ||
     historyData.length > 1
 
+  const hasHistory = historyData.length > 0 || results.length > 0
+
   const handleSelect = useCallback((e) => {
     const selected = Array.from(e.target.files || [])
     if (!selected.length) return
@@ -55,6 +61,10 @@ export default function App() {
     setProgress('')
     setProcessIds([])
     setProcessErrors([])
+    setValidationStep(null)
+    setEtiquetaText('')
+    setValidationResult(null)
+    setValidationError(null)
   }, [])
 
   const handleProcess = useCallback(async () => {
@@ -162,6 +172,17 @@ export default function App() {
     }
   }, [processIds])
 
+  useEffect(() => {
+    if (!done || processing) return
+    if (!currentFrame?.detections?.length) return
+    const nmotor = currentFrame.detections.find((d) => d.class_name === 'nmotor' && d.ocr_text)
+    const net = currentFrame.detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
+    if (net && !nmotor) {
+      setEtiquetaText(net.ocr_text)
+      setValidationStep('prompt')
+    }
+  }, [done, processing, currentFrame])
+
   const fetchHistory = useCallback(async () => {
     try {
       const res = await axios.get(`${API_BASE}/api/v1/results/history`, { timeout: 5000 })
@@ -199,6 +220,42 @@ export default function App() {
     return null
   }, [currentFrame])
 
+  const handleValidationImage = useCallback(async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setValidationStep('processing')
+    setValidationError(null)
+    setValidationResult(null)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await axios.post(`${API_BASE}/api/v1/inspect`, form, { timeout: 60000 })
+      if (res.data.success && res.data.data) {
+        const motorDet = res.data.data.detections?.find((d) => d.class_name === 'nmotor')
+        const motorText = motorDet?.ocr_text || ''
+        let match = null
+        let similarity = 0
+        if (motorText && etiquetaText) {
+          const a = motorText.replace(/\s/g, '')
+          const b = etiquetaText.replace(/\s/g, '')
+          const maxLen = Math.max(a.length, b.length)
+          if (maxLen > 0) {
+            const same = [...a].filter((c, i) => c === b[i]).length
+            similarity = same / maxLen
+            match = similarity >= 0.85
+          }
+        }
+        setValidationResult({ match, similarity, motorText, etiquetaText })
+        fetchHistory()
+      } else {
+        setValidationError(res.data.error || 'Error al procesar la imagen')
+      }
+    } catch (err) {
+      setValidationError(err.response?.data?.detail || err.message || 'Error de conexión')
+    }
+    setValidationStep('result')
+  }, [etiquetaText])
+
   const handleReset = useCallback(() => {
     if (pollRef.current) clearInterval(pollRef.current)
     setFiles([])
@@ -210,6 +267,10 @@ export default function App() {
     setProgress('')
     setProcessIds([])
     setShowHistory(false)
+    setValidationStep(null)
+    setEtiquetaText('')
+    setValidationResult(null)
+    setValidationError(null)
   }, [])
 
   const handleSelectResult = useCallback((idx) => {
@@ -317,7 +378,7 @@ export default function App() {
                 className="h-9 w-full rounded-md font-bold text-[11px] tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 hover:border-dragon-blue/60 active:bg-dragon-border2 shrink-0"
               >VALIDAR CON {v.targetLabel}</button>
             ) : null })()}
-            {isMultiple && showHistory && (
+            {hasHistory && showHistory && (
               <div className="h-[35%] shrink-0">
                 <HistoryGrid items={historyItems} selectedId={currentResult?.id || null} onSelect={handleHistorySelect} onRefresh={fetchHistory} />
               </div>
@@ -417,6 +478,123 @@ export default function App() {
           onValidate={handleValidate}
           onClose={() => { setValidateDialog(null); setValidateResults(null) }}
         />
+      )}
+
+      {validationStep === 'prompt' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-0">
+          <div className="bg-dragon-surface rounded-xl border border-dragon-border w-full max-w-[480px] mx-auto flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-dragon-border">
+              <div className="flex items-center gap-3">
+                <div className="w-2 h-2 rounded-full bg-dragon-yellow animate-pulse" />
+                <span className="text-sm font-bold text-dragon-fg tracking-wider">VALIDAR ETIQUETA</span>
+              </div>
+              <button onClick={() => setValidationStep(null)} className="text-dragon-gray2 hover:text-dragon-fg text-lg leading-none">&times;</button>
+            </div>
+            <div className="px-5 py-4 border-b border-dragon-border bg-dragon-input/50">
+              <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto detectado en etiqueta</div>
+              <div className="text-sm font-mono text-dragon-yellow font-bold">{etiquetaText}</div>
+            </div>
+            <div className="px-5 py-6 flex flex-col items-center gap-4">
+              <div className="text-dragon-gray2 text-sm text-center">
+                Suba una imagen del <span className="text-dragon-green font-bold">MOTOR</span> para validar la etiqueta
+              </div>
+
+              <input type="file" accept="image/*" capture="environment" onChange={handleValidationImage} className="hidden" id="val-camera" />
+              <label htmlFor="val-camera" className="w-full h-12 flex items-center justify-center rounded-lg font-bold text-sm tracking-wider cursor-pointer bg-dragon-border text-dragon-green border border-dragon-green/40 hover:bg-dragon-border2 hover:border-dragon-green/60 active:bg-dragon-border2 select-none">
+                <span className="mr-2">&#128247;</span> CAMARA
+              </label>
+
+              <input type="file" accept="image/*" onChange={handleValidationImage} className="hidden" id="val-file" />
+              <label htmlFor="val-file" className="w-full h-12 flex items-center justify-center rounded-lg font-bold text-sm tracking-wider cursor-pointer bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 hover:border-dragon-blue/60 active:bg-dragon-border2 select-none">
+                <span className="mr-2">&#128206;</span> ARCHIVO
+              </label>
+
+              <button onClick={() => setValidationStep(null)} className="text-[11px] text-dragon-gray3 hover:text-dragon-gray2 underline tracking-wider">
+                CANCELAR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {validationStep === 'processing' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-0">
+          <div className="bg-dragon-surface rounded-xl border border-dragon-border w-full max-w-[400px] mx-auto flex flex-col shadow-2xl px-5 py-8">
+            <div className="flex flex-col items-center gap-4 text-center">
+              <div className="inline-block w-10 h-10 border-3 border-dragon-blue border-t-transparent rounded-full animate-spin" />
+              <div className="text-dragon-fg text-sm font-bold tracking-wider">VALIDANDO...</div>
+              <div className="text-dragon-gray2 text-xs">Procesando imagen del motor</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {validationStep === 'result' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-0">
+          <div className="bg-dragon-surface rounded-xl border border-dragon-border w-full max-w-[480px] mx-auto flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-dragon-border">
+              <div className="flex items-center gap-3">
+                <div className={`w-2 h-2 rounded-full ${validationResult?.match ? 'bg-dragon-green' : 'bg-dragon-red'} ${validationError ? 'bg-dragon-red' : ''}`} />
+                <span className="text-sm font-bold text-dragon-fg tracking-wider">
+                  {validationError ? 'ERROR' : validationResult?.match ? 'COINCIDE' : 'NO COINCIDE'}
+                </span>
+              </div>
+              <button onClick={() => { setValidationStep(null); setValidationResult(null); setValidationError(null) }} className="text-dragon-gray2 hover:text-dragon-fg text-lg leading-none">&times;</button>
+            </div>
+
+            {validationError ? (
+              <div className="px-5 py-8 text-center text-dragon-red text-sm">{validationError}</div>
+            ) : (
+              <div className="px-5 py-4 space-y-3">
+                <div className="bg-dragon-input/50 rounded-lg border border-dragon-border p-3">
+                  <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto de etiqueta</div>
+                  <div className="text-sm font-mono text-dragon-yellow font-bold">{etiquetaText}</div>
+                </div>
+                <div className="bg-dragon-input/50 rounded-lg border border-dragon-border p-3">
+                  <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto del motor</div>
+                  <div className={`text-sm font-mono font-bold ${validationResult?.motorText ? 'text-dragon-green' : 'text-dragon-gray3'}`}>
+                    {validationResult?.motorText || '(sin deteccion)'}
+                  </div>
+                </div>
+                {validationResult && (
+                  <div className="flex items-center justify-center gap-3 pt-2">
+                    <div className={`text-lg font-black tracking-wider ${
+                      validationResult.match
+                        ? 'text-dragon-green'
+                        : 'text-dragon-red'
+                    }`}>
+                      {validationResult.match ? 'OK' : 'NG'}
+                    </div>
+                    <div className={`text-xs font-bold px-2 py-1 rounded ${
+                      validationResult.similarity >= 0.9
+                        ? 'bg-dragon-green/20 text-dragon-green'
+                        : validationResult.match
+                          ? 'bg-dragon-yellow/20 text-dragon-yellow'
+                          : 'bg-dragon-red/20 text-dragon-red'
+                    }`}>
+                      {(validationResult.similarity * 100).toFixed(0)}%
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="px-5 py-3 border-t border-dragon-border flex justify-center gap-3">
+              <button
+                onClick={() => { setValidationStep('prompt'); setValidationResult(null); setValidationError(null) }}
+                className="h-8 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 select-none"
+              >
+                REINTENTAR
+              </button>
+              <button
+                onClick={() => { setValidationStep(null); setValidationResult(null); setValidationError(null) }}
+                className="h-8 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-fg hover:bg-dragon-border2 select-none"
+              >
+                CERRAR
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

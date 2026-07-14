@@ -11,13 +11,28 @@ export default function HistoryGrid({ items, selectedId, onSelect, onRefresh }) 
       const detections = item.frames?.[0]?.detections || item.detections || []
       const matchInfo = item.match_info || _computeLocalMatch(detections)
       const framesWithOcr = (item.frames || []).filter((f) => f.ocr_text || f.image_url)
-      for (const frame of framesWithOcr) {
+      if (framesWithOcr.length > 0) {
+        for (const frame of framesWithOcr) {
+          list.push({
+            key: `${item.id}-${frame.frame_number}`,
+            groupId: item.id,
+            imageUrl: frame.image_url,
+            ocrText: frame.ocr_text || '',
+            isOk: frame.is_motor !== false,
+            matchInfo,
+            timestamp: item.timestamp,
+            source: item.source || item.id,
+          })
+        }
+      } else if (item.image_url) {
+        const labelText = item.label_text || ''
+        const chasisText = item.chasis_text || ''
         list.push({
-          key: `${item.id}-${frame.frame_number}`,
+          key: `${item.id}-0`,
           groupId: item.id,
-          imageUrl: frame.image_url,
-          ocrText: frame.ocr_text || '',
-          isOk: frame.is_motor !== false,
+          imageUrl: item.image_url,
+          ocrText: labelText || chasisText || '',
+          isOk: item.match_status !== false,
           matchInfo,
           timestamp: item.timestamp,
           source: item.source || item.id,
