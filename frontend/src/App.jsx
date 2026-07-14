@@ -17,7 +17,7 @@ export default function App() {
 
   const [results, setResults] = useState([])
   const [selectedIdx, setSelectedIdx] = useState(-1)
-  const [showHistory, setShowHistory] = useState(false)
+  const [showHistory, setShowHistory] = useState(true)
   const [historyData, setHistoryData] = useState([])
   const [processIds, setProcessIds] = useState([])
   const [processErrors, setProcessErrors] = useState([])
@@ -55,7 +55,6 @@ export default function App() {
     setProgress('')
     setProcessIds([])
     setProcessErrors([])
-    setShowHistory(false)
   }, [])
 
   const handleProcess = useCallback(async () => {
@@ -88,6 +87,12 @@ export default function App() {
       setProcessing(false)
     }
   }, [files])
+
+  useEffect(() => {
+    if (files.length > 0) {
+      handleProcess()
+    }
+  }, [files, handleProcess])
 
   useEffect(() => {
     if (!processIds.length) return
@@ -246,7 +251,6 @@ export default function App() {
         processing={processing}
         showHistory={showHistory}
         onSelect={handleSelect}
-        onProcess={handleProcess}
         onReset={handleReset}
         onToggleHistory={() => setShowHistory((s) => !s)}
         progress={progress}
@@ -286,7 +290,7 @@ export default function App() {
                 <div className="text-center text-dragon-gray3">
                   <div className="text-6xl mb-3">&#9881;</div>
                   <div className="text-lg tracking-widest">STANDBY</div>
-                  <div className="text-xs mt-1 text-dragon-gray3">Seleccione archivo(s) y presione PROCESAR</div>
+                  <div className="text-xs mt-1 text-dragon-gray3">Seleccione archivo(s) para procesar</div>
                 </div>
               )}
             </div>

@@ -1,4 +1,4 @@
-export default function TopBar({ files, processing, showHistory, onSelect, onProcess, onReset, onToggleHistory, progress }) {
+export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress }) {
   const fileCount = files.length
   const hasFiles = fileCount > 0
   const label = !hasFiles ? 'SELECCIONAR' : `${fileCount} archivo${fileCount !== 1 ? 's' : ''}`
@@ -35,15 +35,6 @@ export default function TopBar({ files, processing, showHistory, onSelect, onPro
       <label htmlFor="camera-input-mob" className={`sm:hidden h-9 w-9 flex items-center justify-center rounded-md font-bold text-sm cursor-pointer select-none ${processing ? btnDisabled : 'bg-dragon-border text-dragon-green border border-dragon-green/40 active:bg-dragon-border2'}`}>
         &#128247;
       </label>
-
-      <button
-        onClick={onProcess}
-        disabled={!hasFiles || processing}
-        className={`h-9 px-6 max-sm:px-3 rounded-md font-bold text-[11px] max-sm:text-[10px] tracking-wider ${!hasFiles || processing ? btnDisabled : 'bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2 hover:border-dragon-yellow/60 active:bg-dragon-border2'}`}
-      >
-        <span className="max-sm:hidden">{processing ? 'PROCESANDO...' : 'PROCESAR'}</span>
-        <span className="sm:hidden">{processing ? '...' : 'PROC'}</span>
-      </button>
 
       <button
         onClick={onReset}
