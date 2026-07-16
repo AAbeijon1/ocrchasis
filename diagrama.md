@@ -4,7 +4,7 @@
 > **Tag de rollback:** `git checkout v1.0-casamiento`
 > **Commit:** `8104549`
 > **Comando restore:** `git reset --hard v1.0-casamiento && git clean -fd`
-> **Incluye:** Reporte agrupado, casamiento (matched images), modal split-screen comparación, buscador, modal detalle al clickear fila, flujo inverso (motor → etiqueta)
+> **Incluye:** Reporte agrupado, casamiento (matched images), modal split-screen comparación, buscador, modal detalle al clickear fila, flujo inverso (motor → etiqueta), generación PDF de etiqueta con código de barras
 
 ```
 ========================================================================================================
@@ -459,6 +459,25 @@
   │   │   (imagen)        │    (imagen)       │                │
   │   └───────────────────┴───────────────────┘                │
   │   El usuario verifica visualmente si detectó bien           │
+  └─────────────────────────────────────────────────────────────┘
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ Si NO COINCIDE → botón 🖨 IMPRIMIR:                        │
+  │                                                             │
+  │  1. Click "IMPRIMIR"                                        │
+  │  2. Modal: "¿Desea imprimir una etiqueta con el            │
+  │     número de motor?"                                       │
+  │  3. OK → POST /api/v1/label/generate                       │
+  │     { motor_text, barcode_text }                            │
+  │  4. Devuelve PDF con:                                       │
+  │     ┌─────────────────────────────┐                        │
+  │     │   ETIQUETA DE MOTOR        │                        │
+  │     │   fecha                     │                        │
+  │     │   NÚMERO DE MOTOR (grande) │                        │
+  │     │   ███████████████████████   │  ← Code128 barcode     │
+  │     │   (número abajo)           │                        │
+  │     └─────────────────────────────┘                        │
+  │  5. Se descarga automáticamente                             │
   └─────────────────────────────────────────────────────────────┘
 
 ========================================================================================================

@@ -35,6 +35,8 @@ export default function App() {
   const [labelImageUrl, setLabelImageUrl] = useState(null)
   const [motorImageUrl, setMotorImageUrl] = useState(null)
   const [showComparison, setShowComparison] = useState(false)
+  const [showPrintConfirm, setShowPrintConfirm] = useState(false)
+  const [printLoading, setPrintLoading] = useState(false)
   const [isReverse, setIsReverse] = useState(false)
   const [motorFirstText, setMotorFirstText] = useState('')
   const [motorFirstRecordId, setMotorFirstRecordId] = useState(null)
@@ -84,6 +86,8 @@ export default function App() {
     setLabelImageUrl(null)
     setMotorImageUrl(null)
     setShowComparison(false)
+    setShowPrintConfirm(false)
+    setPrintLoading(false)
     setIsReverse(false)
     setMotorFirstText('')
     setMotorFirstRecordId(null)
@@ -407,12 +411,40 @@ export default function App() {
     setLabelImageUrl(null)
     setMotorImageUrl(null)
     setShowComparison(false)
+    setShowPrintConfirm(false)
+    setPrintLoading(false)
     setIsReverse(false)
     setMotorFirstText('')
     setMotorFirstRecordId(null)
     setMotorFirstImageUrl(null)
     inspectedRef.current = null
   }, [])
+
+  const handlePrintLabel = useCallback(async () => {
+    setPrintLoading(true)
+    try {
+      const payload = {
+        motor_text: validationResult?.motorText || motorFirstText || '',
+        barcode_text: barcodeText || validationResult?.motorText || motorFirstText || '',
+      }
+      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, payload, {
+        responseType: 'blob',
+        timeout: 15000,
+      })
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `etiqueta_${(payload.motor_text).replace(/\s/g, '_').replace(/\//g, '_')}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      window.URL.revokeObjectURL(url)
+    } catch {
+      setValidationError('Error al generar la etiqueta')
+    }
+    setPrintLoading(false)
+    setShowPrintConfirm(false)
+  }, [validationResult, motorFirstText, barcodeText])
 
   const handleSelectResult = useCallback((idx) => {
     setSelectedIdx(idx)
@@ -716,6 +748,14 @@ export default function App() {
                   &#128065;
                 </button>
               )}
+              {validationResult && validationResult.match === false && validationResult.motorText && (
+                <button
+                  onClick={() => setShowPrintConfirm(true)}
+                  className="h-8 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-red/20 text-dragon-red border border-dragon-red/40 hover:bg-dragon-red/30 select-none"
+                >
+                  &#128424; IMPRIMIR
+                </button>
+              )}
               <button
                 onClick={() => { setValidationStep('prompt'); setValidationResult(null); setValidationError(null) }}
                 className="h-8 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 select-none"
@@ -727,6 +767,40 @@ export default function App() {
                 className="h-8 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-fg hover:bg-dragon-border2 select-none"
               >
                 CERRAR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showPrintConfirm && (
+        <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 p-2 sm:p-0">
+          <div className="bg-dragon-surface rounded-xl border border-dragon-border w-full max-w-[400px] mx-auto flex flex-col shadow-2xl px-5 py-6">
+            <div className="flex flex-col items-center gap-4 text-center">
+              <div className="text-3xl">&#128424;</div>
+              <div className="text-dragon-fg text-sm font-bold tracking-wider">IMPRIMIR ETIQUETA</div>
+              <div className="text-dragon-gray2 text-xs">
+                {validationResult?.match === false
+                  ? 'La etiqueta no coincide con el motor. Desea imprimir una nueva etiqueta con el numero de motor?'
+                  : 'Desea imprimir una etiqueta con el numero de motor?'}
+              </div>
+              <div className="text-dragon-green font-mono text-sm font-bold">
+                {validationResult?.motorText || motorFirstText || ''}
+              </div>
+            </div>
+            <div className="flex justify-center gap-3 mt-6">
+              <button
+                onClick={() => setShowPrintConfirm(false)}
+                className="h-9 px-6 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-fg hover:bg-dragon-border2 select-none"
+              >
+                CANCELAR
+              </button>
+              <button
+                onClick={handlePrintLabel}
+                disabled={printLoading}
+                className="h-9 px-6 rounded-md text-[11px] font-bold tracking-wider bg-dragon-red/20 text-dragon-red border border-dragon-red/40 hover:bg-dragon-red/30 select-none disabled:opacity-50"
+              >
+                {printLoading ? 'GENERANDO...' : 'IMPRIMIR'}
               </button>
             </div>
           </div>

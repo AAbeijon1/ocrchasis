@@ -150,3 +150,8 @@ class SessionReportItem(BaseModel):
 class SessionReportResponse(BaseModel):
     success: bool
     sessions: list[SessionReportItem] = []
+
+
+class LabelPrintRequest(BaseModel):
+    motor_text: str
+    barcode_text: str | None = None

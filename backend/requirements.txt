@@ -12,3 +12,5 @@ opencv-python-headless==4.10.0.84
 httpx==0.28.1
 numpy==1.26.4
 pyzbar==0.1.9
+reportlab>=4.4
+python-barcode>=0.16
