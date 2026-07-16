@@ -1,8 +1,14 @@
 # DIAGRAMA DE ARQUITECTURA - MOTOR INSPECTION (REGLAS DE ORO)
 
+> **Versión:** `v1.0-casamiento`
+> **Tag de rollback:** `git checkout v1.0-casamiento`
+> **Commit:** `8cd8206`
+> **Comando restore:** `git reset --hard v1.0-casamiento && git clean -fd`
+> **Incluye:** Reporte agrupado, casamiento (matched images), modal split-screen comparación, buscador, modal detalle al clickear fila
+
 ```
 ========================================================================================================
-                                  MOTOR INSPECTION - ARQUITECTURA COMPLETA
+                                   MOTOR INSPECTION - ARQUITECTURA COMPLETA
 ========================================================================================================
 
                                     ┌──────────────────────────────────┐
