@@ -35,6 +35,10 @@ export default function App() {
   const [labelImageUrl, setLabelImageUrl] = useState(null)
   const [motorImageUrl, setMotorImageUrl] = useState(null)
   const [showComparison, setShowComparison] = useState(false)
+  const [isReverse, setIsReverse] = useState(false)
+  const [motorFirstText, setMotorFirstText] = useState('')
+  const [motorFirstRecordId, setMotorFirstRecordId] = useState(null)
+  const [motorFirstImageUrl, setMotorFirstImageUrl] = useState(null)
   const [sessions, setSessions] = useState([])
   const pollRef = useRef(null)
   const inspectedRef = useRef(null)
@@ -77,6 +81,13 @@ export default function App() {
     setValidationError(null)
     setLabelRecordId(null)
     setMotorRecordId(null)
+    setLabelImageUrl(null)
+    setMotorImageUrl(null)
+    setShowComparison(false)
+    setIsReverse(false)
+    setMotorFirstText('')
+    setMotorFirstRecordId(null)
+    setMotorFirstImageUrl(null)
     inspectedRef.current = null
   }, [])
 
@@ -195,6 +206,7 @@ export default function App() {
     const net = frame.detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
     if (net && !nmotor) {
       setEtiquetaText(net.ocr_text)
+      setIsReverse(false)
       inspectedRef.current = resultId
       const srcName = results[0].source || ''
       const file = files.find((f) => f.name === srcName) || files[0]
@@ -227,6 +239,13 @@ export default function App() {
         setBarcodeValidated(false)
         setValidationStep('prompt')
       }
+    } else if (nmotor && !net) {
+      setIsReverse(true)
+      setMotorFirstText(nmotor.ocr_text)
+      setMotorFirstRecordId(resultId)
+      setMotorImageUrl(frame.image_url)
+      inspectedRef.current = resultId
+      setValidationStep('prompt')
     }
   }, [done, processing, results, files])
 
@@ -276,49 +295,94 @@ export default function App() {
     try {
       const form = new FormData()
       form.append('file', file)
-      const res = await axios.post(`${API_BASE}/api/v1/inspect`, form, { timeout: 60000 })
-      if (res.data.success && res.data.data) {
-        const motorDet = res.data.data.detections?.find((d) => d.class_name === 'nmotor')
-        const motorText = motorDet?.ocr_text || ''
-        let match = null
-        let similarity = 0
-        const sourceText = barcodeText || etiquetaText
-        if (motorText && sourceText) {
-          const a = motorText.replace(/\s/g, '')
-          const b = sourceText.replace(/\s/g, '')
-          const maxLen = Math.max(a.length, b.length)
-          if (maxLen > 0) {
-            const same = [...a].filter((c, i) => c === b[i]).length
-            similarity = same / maxLen
-            match = similarity >= 0.85
+
+      if (isReverse) {
+        // modo inverso: subimos etiqueta, comparamos vs motorFirstText
+        const res = await axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
+        if (res.data.success && res.data.data) {
+          const labelText = res.data.data.ocr_text || res.data.data.judged_text || ''
+          const barcodeTextVal = res.data.data.barcode_text || ''
+          let match = null
+          let similarity = 0
+          if (labelText && motorFirstText) {
+            const a = labelText.replace(/\s/g, '')
+            const b = motorFirstText.replace(/\s/g, '')
+            const maxLen = Math.max(a.length, b.length)
+            if (maxLen > 0) {
+              const same = [...a].filter((c, i) => c === b[i]).length
+              similarity = same / maxLen
+              match = similarity >= 0.85
+            }
           }
-        }
-        setValidationResult({ match, similarity, motorText, etiquetaText: sourceText })
-        setMotorRecordId(res.data.data.id)
-        setMotorImageUrl(res.data.data.image_url)
-        if (labelRecordId) {
-          axios.post(`${API_BASE}/api/v1/session/save`, {
-            label_id: labelRecordId,
-            motor_id: res.data.data.id,
-            source: res.data.data.source || '',
-            barcode_text: barcodeText,
-            judged_text: barcodeText,
-            ocr_text: sourceText,
-            motor_text: motorText,
-            match_result: match,
-            similarity,
-            label_image_url: labelImageUrl,
-            motor_image_url: res.data.data.image_url,
-          }, { timeout: 10000 }).then(() => fetchSessions()).catch(() => {})
+          setLabelRecordId(res.data.data.id)
+          setLabelImageUrl(res.data.data.image_url)
+          setBarcodeText(barcodeTextVal)
+          setEtiquetaText(labelText)
+          setValidationResult({ match, similarity, motorText: motorFirstText, etiquetaText: labelText })
+          if (motorFirstRecordId) {
+            axios.post(`${API_BASE}/api/v1/session/save`, {
+              label_id: res.data.data.id,
+              motor_id: motorFirstRecordId,
+              source: res.data.data.source || '',
+              barcode_text: barcodeTextVal,
+              judged_text: res.data.data.judged_text || labelText,
+              ocr_text: labelText,
+              motor_text: motorFirstText,
+              match_result: match,
+              similarity,
+              label_image_url: res.data.data.image_url,
+              motor_image_url: motorFirstImageUrl,
+            }, { timeout: 10000 }).then(() => fetchSessions()).catch(() => {})
+          }
+        } else {
+          setValidationError(res.data.error || 'Error al procesar la imagen')
         }
       } else {
-        setValidationError(res.data.error || 'Error al procesar la imagen')
+        // modo normal: subimos motor, comparamos vs barcodeText/etiquetaText
+        const res = await axios.post(`${API_BASE}/api/v1/inspect`, form, { timeout: 60000 })
+        if (res.data.success && res.data.data) {
+          const motorDet = res.data.data.detections?.find((d) => d.class_name === 'nmotor')
+          const motorText = motorDet?.ocr_text || ''
+          let match = null
+          let similarity = 0
+          const sourceText = barcodeText || etiquetaText
+          if (motorText && sourceText) {
+            const a = motorText.replace(/\s/g, '')
+            const b = sourceText.replace(/\s/g, '')
+            const maxLen = Math.max(a.length, b.length)
+            if (maxLen > 0) {
+              const same = [...a].filter((c, i) => c === b[i]).length
+              similarity = same / maxLen
+              match = similarity >= 0.85
+            }
+          }
+          setValidationResult({ match, similarity, motorText, etiquetaText: sourceText })
+          setMotorRecordId(res.data.data.id)
+          setMotorImageUrl(res.data.data.image_url)
+          if (labelRecordId) {
+            axios.post(`${API_BASE}/api/v1/session/save`, {
+              label_id: labelRecordId,
+              motor_id: res.data.data.id,
+              source: res.data.data.source || '',
+              barcode_text: barcodeText,
+              judged_text: barcodeText,
+              ocr_text: sourceText,
+              motor_text: motorText,
+              match_result: match,
+              similarity,
+              label_image_url: labelImageUrl,
+              motor_image_url: res.data.data.image_url,
+            }, { timeout: 10000 }).then(() => fetchSessions()).catch(() => {})
+          }
+        } else {
+          setValidationError(res.data.error || 'Error al procesar la imagen')
+        }
       }
     } catch (err) {
       setValidationError(err.response?.data?.detail || err.message || 'Error de conexión')
     }
     setValidationStep('result')
-  }, [etiquetaText, barcodeText, labelImageUrl])
+  }, [etiquetaText, barcodeText, labelImageUrl, isReverse, motorFirstText, motorFirstRecordId, motorFirstImageUrl])
 
   const handleReset = useCallback(() => {
     if (pollRef.current) clearInterval(pollRef.current)
@@ -343,6 +407,10 @@ export default function App() {
     setLabelImageUrl(null)
     setMotorImageUrl(null)
     setShowComparison(false)
+    setIsReverse(false)
+    setMotorFirstText('')
+    setMotorFirstRecordId(null)
+    setMotorFirstImageUrl(null)
     inspectedRef.current = null
   }, [])
 
@@ -527,22 +595,35 @@ export default function App() {
             <div className="flex items-center justify-between px-5 py-4 border-b border-dragon-border">
               <div className="flex items-center gap-3">
                 <div className="w-2 h-2 rounded-full bg-dragon-yellow animate-pulse" />
-                <span className="text-sm font-bold text-dragon-fg tracking-wider">VALIDAR ETIQUETA</span>
+                <span className="text-sm font-bold text-dragon-fg tracking-wider">{isReverse ? 'VALIDAR MOTOR' : 'VALIDAR ETIQUETA'}</span>
               </div>
               <button onClick={() => setValidationStep(null)} className="text-dragon-gray2 hover:text-dragon-fg text-lg leading-none">&times;</button>
             </div>
             <div className="px-5 py-4 border-b border-dragon-border bg-dragon-input/50">
-              <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Código de barras</div>
-              <div className="flex items-center gap-2">
-                <div className="text-sm font-mono text-dragon-yellow font-bold">{barcodeText || etiquetaText}</div>
-                {barcodeValidated && (
-                  <div className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-dragon-green/20 text-dragon-green">✓</div>
-                )}
-              </div>
+              {isReverse ? (
+                <>
+                  <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto del motor</div>
+                  <div className="text-sm font-mono text-dragon-green font-bold">{motorFirstText}</div>
+                </>
+              ) : (
+                <>
+                  <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Código de barras</div>
+                  <div className="flex items-center gap-2">
+                    <div className="text-sm font-mono text-dragon-yellow font-bold">{barcodeText || etiquetaText}</div>
+                    {barcodeValidated && (
+                      <div className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-dragon-green/20 text-dragon-green">✓</div>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
             <div className="px-5 py-6 flex flex-col items-center gap-4">
               <div className="text-dragon-gray2 text-sm text-center">
-                Suba una imagen del <span className="text-dragon-green font-bold">MOTOR</span> para validar la etiqueta
+                {isReverse ? (
+                  <>Suba una imagen de la <span className="text-dragon-yellow font-bold">ETIQUETA</span> para validar el motor</>
+                ) : (
+                  <>Suba una imagen del <span className="text-dragon-green font-bold">MOTOR</span> para validar la etiqueta</>
+                )}
               </div>
 
               <input type="file" accept="image/*" capture="environment" onChange={handleValidationImage} className="hidden" id="val-camera" />
