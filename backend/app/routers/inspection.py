@@ -17,17 +17,21 @@ import numpy as np
 import cv2
 
 from app.database import get_db, SessionLocal
-from app.models import InspectionRecord
+from app.models import InspectionRecord, ValidationSession
 from app.schemas import (
     InspectionResponse, InspectionResult, DetectionResult,
     StreamStartRequest, StreamInfo, StreamListResponse,
     ProcessVideoResponse, ProcessedFrame,
     AsyncProcessStartResponse, AsyncProcessPollResponse,
     ValidateRequest,
+    LabelInspectResult, LabelInspectResponse,
+    BoundingBox,
+    SaveSessionRequest, SessionReportResponse, SessionReportItem,
 )
 from app.config import DETECTION_CONFIDENCE, OCR_MIN_CONFIDENCE
 from app.services.yolo_detector import detect
-from app.services.openrouter_ocr import extract_text
+from app.services.openrouter_ocr import extract_text, judge_barcode
+from app.services.barcode_service import leer_barcode
 from app.services.video_processor import (
     start_stream, stop_stream, get_stream, list_streams,
 )
@@ -187,6 +191,126 @@ async def inspect_image(file: UploadFile = File(...), db: Session = Depends(get_
         processing_time_ms=elapsed,
     )
     return InspectionResponse(success=True, data=result_out)
+
+
+@router.post("/inspect-label", response_model=LabelInspectResponse)
+async def inspect_label(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    start = time.perf_counter()
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(400, "Empty file")
+
+    record_id = str(uuid.uuid4())
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    ext = Path(file.filename or "image.jpg").suffix or ".jpg"
+    file_path = os.path.join(UPLOAD_DIR, f"{record_id}{ext}")
+    with open(file_path, "wb") as f:
+        f.write(image_bytes)
+
+    frame = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise HTTPException(400, "Invalid image file")
+
+    barcode_text = leer_barcode(frame)
+    log.info(f"inspect_label: barcode='{barcode_text}'")
+
+    bboxes = detect(frame, class_conf={"netiqueta": 0.20})
+    netiqueta_dets = [b for b in bboxes if b.label == "netiqueta"]
+    log.info(f"inspect_label: netiqueta={len(netiqueta_dets)}")
+
+    ocr_text = ""
+    label_bbox = None
+    if netiqueta_dets:
+        best_net = max(netiqueta_dets, key=lambda b: b.confidence)
+        label_bbox = best_net.model_dump()
+        from app.services.openrouter_ocr import read_label_text
+        ocr_text = read_label_text(frame, label_bbox)
+        log.info(f"inspect_label: ocr='{ocr_text}'")
+
+    judged_text = barcode_text or ""
+    barcode_validated = False
+
+    if barcode_text and ocr_text:
+        a = barcode_text.replace(" ", "").replace("\t", "")
+        b = ocr_text.replace(" ", "").replace("\t", "")
+        if a == b or (len(a) > 0 and a in b):
+            judged_text = barcode_text
+            barcode_validated = True
+            log.info("inspect_label: barcode matches OCR, validated")
+        else:
+            if label_bbox:
+                judged_text = judge_barcode(frame, label_bbox, barcode_text, ocr_text)
+                judged_clean = judged_text.replace(" ", "").replace("\t", "")
+                barcode_validated = (judged_clean == a) or (a in judged_clean)
+                log.info(f"inspect_label: judge='{judged_text}', validated={barcode_validated}")
+            else:
+                barcode_validated = False
+    elif barcode_text and not ocr_text:
+        judged_text = barcode_text
+        barcode_validated = True
+        log.info("inspect_label: only barcode, validated")
+
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    out_dir = Path(OUTPUT_DIR) / record_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    img_out = frame.copy()
+    detections = []
+    if label_bbox:
+        detections.append(DetectionResult(
+            class_name="netiqueta",
+            bbox=BoundingBox(**label_bbox),
+            ocr_text=ocr_text,
+        ))
+        b = label_bbox
+        cv2.rectangle(img_out, (b["x1"], b["y1"]), (b["x2"], b["y2"]), (255, 128, 0), 3)
+        cv2.putText(img_out, f"netiqueta {b['confidence']:.2f}", (b["x1"], max(b["y1"] - 8, 20)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 128, 0), 2)
+    if barcode_text:
+        cv2.putText(img_out, f"BARCODE: {barcode_text}", (10, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+    cv2.imwrite(str(out_dir / "frame.jpg"), img_out)
+
+    elapsed = round((time.perf_counter() - start) * 1000, 1)
+
+    result_data = {
+        "id": record_id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": file.filename,
+        "barcode_text": barcode_text,
+        "ocr_text": ocr_text,
+        "judged_text": judged_text,
+        "barcode_validated": barcode_validated,
+        "processing_time_ms": elapsed,
+        "detections": [d.model_dump() for d in detections],
+    }
+    with open(out_dir / "result.json", "w", encoding="utf-8") as f:
+        json.dump(result_data, f, indent=2, ensure_ascii=False)
+
+    record = InspectionRecord(
+        id=record_id,
+        source=file.filename,
+        image_path=str(out_dir / "frame.jpg"),
+        json_path=str(out_dir / "result.json"),
+        detections_json=json.dumps(result_data["detections"]),
+        label_text=ocr_text,
+        barcode_text=barcode_text,
+        judged_text=judged_text,
+        barcode_validated=barcode_validated,
+        confidence=None,
+        processing_time_ms=elapsed,
+    )
+    db.add(record)
+    db.commit()
+
+    return LabelInspectResponse(success=True, data=LabelInspectResult(
+        id=record_id,
+        barcode_text=barcode_text,
+        ocr_text=ocr_text,
+        judged_text=judged_text,
+        barcode_validated=barcode_validated,
+        image_url=f"/outputs/{record_id}/frame.jpg",
+        detections=detections,
+    ))
 
 
 def _save_record_to_db(db: Session, record_id: str, source: str, out_dir: Path,
@@ -491,6 +615,7 @@ async def process_video_endpoint(file: UploadFile = File(...)):
         "frames_saved": 0,
         "frames": [],
         "output_dir": f"/outputs/{out_dir.name}",
+        "video_name": file.filename or "unknown",
     }
     with _process_lock:
         _active_processes[process_id] = info
@@ -522,6 +647,7 @@ def poll_process(process_id: str):
         output_dir=info.get("output_dir"),
         frames=info["frames"],
         error=info.get("error"),
+        video_name=info.get("video_name"),
     )
 
 
@@ -793,3 +919,128 @@ def get_results(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)
             processing_time_ms=rec.processing_time_ms,
         ))
     return InspectionResponse(success=True, data=results)
+
+
+@router.post("/session/save")
+def save_session(req: SaveSessionRequest, db: Session = Depends(get_db)):
+    try:
+        session = ValidationSession(
+            id=str(uuid.uuid4()),
+            label_id=req.label_id,
+            motor_id=req.motor_id,
+            source=req.source,
+            barcode_text=req.barcode_text,
+            judged_text=req.judged_text,
+            ocr_text=req.ocr_text,
+            motor_text=req.motor_text,
+            match_result=req.match_result,
+            similarity=req.similarity,
+            label_image_url=req.label_image_url,
+            motor_image_url=req.motor_image_url,
+        )
+        db.add(session)
+        db.commit()
+        return {"success": True, "session_id": session.id}
+    except Exception as e:
+        log.warning(f"Save session failed: {e}")
+        return {"success": False, "error": str(e)}
+
+
+@router.get("/sessions/report", response_model=SessionReportResponse)
+def get_sessions_report(db: Session = Depends(get_db)):
+    try:
+        records = (
+            db.query(InspectionRecord)
+            .order_by(InspectionRecord.timestamp.desc())
+            .limit(50)
+            .all()
+        )
+        sources = {}
+        for r in records:
+            raw = []
+            if r.detections_json:
+                raw = json.loads(r.detections_json)
+            dets = _get_detections({"detections": raw}) if raw and isinstance(raw[0], dict) and "class_name" not in raw[0] else raw
+            has_nmotor = any(d.get("class_name") == "nmotor" for d in dets if isinstance(d, dict))
+            has_netiqueta = any(d.get("class_name") == "netiqueta" for d in dets if isinstance(d, dict))
+            is_label = has_netiqueta or bool(r.barcode_text or r.label_text)
+            is_motor = has_nmotor or bool(r.chasis_text)
+            src = r.source or r.id
+            if src not in sources:
+                sources[src] = {"label": None, "motor": None}
+            entry = {
+                "id": r.id,
+                "timestamp": r.timestamp,
+                "source": r.source,
+                "barcode_text": r.barcode_text,
+                "judged_text": r.judged_text,
+                "ocr_text": r.label_text or "",
+                "motor_text": r.chasis_text or "",
+                "match_result": r.match_status,
+                "image_url": _build_image_url(r.image_path),
+            }
+            if is_label:
+                if sources[src]["label"] is None or r.barcode_text:
+                    sources[src]["label"] = entry
+            elif is_motor:
+                if sources[src]["motor"] is None:
+                    sources[src]["motor"] = entry
+            else:
+                if sources[src]["label"] is None:
+                    sources[src]["label"] = entry
+
+        items = []
+        for src, pair in sources.items():
+            label = pair["label"]
+            motor = pair["motor"]
+            label_text = (label or {}).get("ocr_text", "")
+            motor_text = (motor or {}).get("motor_text", "")
+            match_result = None
+            if label_text and motor_text:
+                a = label_text.replace(" ", "").replace("\t", "")
+                b = motor_text.replace(" ", "").replace("\t", "")
+                if a and b:
+                    max_len = max(len(a), len(b))
+                    same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
+                    sim = same / max_len if max_len > 0 else 0
+                    match_result = sim >= 0.85
+
+            row_id = (label or motor)["id"]
+
+            items.append(SessionReportItem(
+                id=row_id,
+                timestamp=(label or motor)["timestamp"],
+                source=src,
+                barcode_text=(label or {}).get("barcode_text"),
+                judged_text=(label or {}).get("judged_text"),
+                ocr_text=label_text,
+                motor_text=motor_text,
+                match_result=match_result if match_result is not None else (motor or {}).get("match_result"),
+                label_image_url=(label or {}).get("image_url"),
+                motor_image_url=(motor or {}).get("image_url"),
+            ))
+
+        # — casamiento: vincular registros relacionados via ValidationSession —
+        try:
+            sessions_db = db.query(ValidationSession).all()
+            # label_id → linked motor_image_url
+            link_label_to_motor = {}
+            # motor_id → linked label_image_url
+            link_motor_to_label = {}
+            for vs in sessions_db:
+                if vs.label_id and vs.motor_image_url:
+                    link_label_to_motor[vs.label_id] = vs.motor_image_url
+                if vs.motor_id and vs.label_image_url:
+                    link_motor_to_label[vs.motor_id] = vs.label_image_url
+            for item in items:
+                if not item.motor_image_url and item.id in link_label_to_motor:
+                    item.matched_motor_image_url = link_label_to_motor[item.id]
+                if not item.label_image_url and item.id in link_motor_to_label:
+                    item.matched_label_image_url = link_motor_to_label[item.id]
+        except Exception as link_e:
+            log.warning(f"Casamiento lookup failed: {link_e}")
+
+        return SessionReportResponse(success=True, sessions=items)
+    except Exception as e:
+        log.warning(f"Sessions report query failed: {e}")
+        return SessionReportResponse(success=False, sessions=[])

@@ -121,11 +121,12 @@ def read_motor_number(frame: np.ndarray, bbox: dict) -> str:
         max_tokens=64,
     )
     clean = result.replace("\n", " ").strip()
+    clean = clean.replace(" ", "")
     if len(clean) > 30:
         return ""
-    if len(set(clean.replace(" ", ""))) <= 2 and len(clean) > 5:
+    if len(set(clean)) <= 2 and len(clean) > 5:
         return ""
-    if re.match(r"^[0-9]+$", clean.replace(" ", "")):
+    if re.match(r"^[0-9]+$", clean):
         return ""
     return clean
 
@@ -166,6 +167,31 @@ def read_label_text(frame: np.ndarray, bbox: dict) -> str:
     clean = result.replace("\n", " ").strip()
     if len(clean) > 50:
         return ""
+    return clean
+
+
+JUDGE_PROMPT = (
+    "You are a barcode verification expert. A barcode scanner read this text from a label: '{barcode_text}'. "
+    "An OCR system read this text from the same label: '{ocr_text}'. "
+    "Look at the image inside the green rectangle. Determine which alphanumeric characters are the actual "
+    "content of the barcode (ignoring extra text like model numbers, descriptions, or instructions). "
+    "Respond with ONLY the alphanumeric characters that belong to the barcode. "
+    "If you cannot determine the barcode content, respond with an empty string."
+)
+
+
+def judge_barcode(frame: np.ndarray, bbox: dict, barcode_text: str, ocr_text: str) -> str:
+    if not OPENROUTER_API_KEY:
+        return barcode_text
+    data_url = _prepare_crop(frame, bbox)
+    prompt = JUDGE_PROMPT.format(barcode_text=barcode_text, ocr_text=ocr_text)
+    result = _call_model(
+        prompt,
+        "What is the actual barcode content in this image? Respond with only the characters.",
+        data_url,
+        max_tokens=64,
+    )
+    clean = result.replace("\n", " ").strip()
     return clean
 
 

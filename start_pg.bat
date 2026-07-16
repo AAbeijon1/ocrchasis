@@ -26,4 +26,3 @@ if %errorlevel%==0 (
 echo.
 echo Para detener: "%PG_BIN%\pg_ctl.exe" stop -D "%PG_DATA%"
 echo.
-pause

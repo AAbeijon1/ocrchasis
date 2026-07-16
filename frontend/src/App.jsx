@@ -3,9 +3,7 @@ import axios from 'axios'
 import API_BASE from './config.js'
 import TopBar from './components/ControlPanel.jsx'
 import InspectionView from './components/ImageViewer.jsx'
-import ResultCard from './components/ResultsPanel.jsx'
-import StatusBadge from './components/StatusPanel.jsx'
-import HistoryGrid from './components/HistoryPanel.jsx'
+import HistoryGrid from './components/ReportTable.jsx'
 import ValidateDialog from './components/ValidateDialog.jsx'
 
 export default function App() {
@@ -18,7 +16,6 @@ export default function App() {
   const [results, setResults] = useState([])
   const [selectedIdx, setSelectedIdx] = useState(-1)
   const [showHistory, setShowHistory] = useState(true)
-  const [historyData, setHistoryData] = useState([])
   const [processIds, setProcessIds] = useState([])
   const [processErrors, setProcessErrors] = useState([])
   const [validateDialog, setValidateDialog] = useState(null)
@@ -28,9 +25,19 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState('view')
   const [validationStep, setValidationStep] = useState(null)
   const [etiquetaText, setEtiquetaText] = useState('')
+  const [barcodeText, setBarcodeText] = useState('')
+  const [barcodeValidated, setBarcodeValidated] = useState(false)
+  const [barcodeLoading, setBarcodeLoading] = useState(false)
   const [validationResult, setValidationResult] = useState(null)
   const [validationError, setValidationError] = useState(null)
+  const [labelRecordId, setLabelRecordId] = useState(null)
+  const [motorRecordId, setMotorRecordId] = useState(null)
+  const [labelImageUrl, setLabelImageUrl] = useState(null)
+  const [motorImageUrl, setMotorImageUrl] = useState(null)
+  const [showComparison, setShowComparison] = useState(false)
+  const [sessions, setSessions] = useState([])
   const pollRef = useRef(null)
+  const inspectedRef = useRef(null)
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768)
@@ -46,9 +53,9 @@ export default function App() {
 
   const isMultiple = results.length > 1 ||
     (results.length === 1 && results[0].frames?.length > 1) ||
-    historyData.length > 1
+    sessions.length > 1
 
-  const hasHistory = historyData.length > 0 || results.length > 0
+  const hasHistory = sessions.length > 0 || results.length > 0
 
   const handleSelect = useCallback((e) => {
     const selected = Array.from(e.target.files || [])
@@ -63,8 +70,14 @@ export default function App() {
     setProcessErrors([])
     setValidationStep(null)
     setEtiquetaText('')
+    setBarcodeText('')
+    setBarcodeValidated(false)
+    setBarcodeLoading(false)
     setValidationResult(null)
     setValidationError(null)
+    setLabelRecordId(null)
+    setMotorRecordId(null)
+    inspectedRef.current = null
   }, [])
 
   const handleProcess = useCallback(async () => {
@@ -162,7 +175,6 @@ export default function App() {
         setProgress('Completado')
         clearInterval(pollRef.current)
         setProcessing(false)
-        fetchHistory()
       }
     }, 2000)
 
@@ -174,25 +186,60 @@ export default function App() {
 
   useEffect(() => {
     if (!done || processing) return
-    if (!currentFrame?.detections?.length) return
-    const nmotor = currentFrame.detections.find((d) => d.class_name === 'nmotor' && d.ocr_text)
-    const net = currentFrame.detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
+    if (!results.length) return
+    const resultId = results[0]?.id
+    if (!resultId || inspectedRef.current === resultId) return
+    const frame = results[0].frames?.[0]
+    if (!frame?.detections?.length) return
+    const nmotor = frame.detections.find((d) => d.class_name === 'nmotor' && d.ocr_text)
+    const net = frame.detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
     if (net && !nmotor) {
       setEtiquetaText(net.ocr_text)
-      setValidationStep('prompt')
+      inspectedRef.current = resultId
+      const srcName = results[0].source || ''
+      const file = files.find((f) => f.name === srcName) || files[0]
+      if (file && !barcodeLoading) {
+        setBarcodeLoading(true)
+        const form = new FormData()
+        form.append('file', file)
+        axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
+          .then((resp) => {
+            if (resp.data.success && resp.data.data) {
+              setBarcodeText(resp.data.data.judged_text || resp.data.data.barcode_text || net.ocr_text)
+              setBarcodeValidated(resp.data.data.barcode_validated)
+              setLabelRecordId(resp.data.data.id)
+              setLabelImageUrl(resp.data.data.image_url)
+            } else {
+              setBarcodeText(net.ocr_text)
+              setBarcodeValidated(false)
+              setLabelRecordId(null)
+            }
+            setValidationStep('prompt')
+          })
+          .catch(() => {
+            setBarcodeText(net.ocr_text)
+            setBarcodeValidated(false)
+            setValidationStep('prompt')
+          })
+          .finally(() => setBarcodeLoading(false))
+      } else {
+        setBarcodeText(net.ocr_text)
+        setBarcodeValidated(false)
+        setValidationStep('prompt')
+      }
     }
-  }, [done, processing, currentFrame])
+  }, [done, processing, results, files])
 
-  const fetchHistory = useCallback(async () => {
+  const fetchSessions = useCallback(async () => {
     try {
-      const res = await axios.get(`${API_BASE}/api/v1/results/history`, { timeout: 5000 })
-      if (res.data.success && res.data.results) {
-        setHistoryData(res.data.results)
+      const res = await axios.get(`${API_BASE}/api/v1/sessions/report`, { timeout: 5000 })
+      if (res.data.success && res.data.sessions) {
+        setSessions(res.data.sessions)
       }
     } catch { }
   }, [])
 
-  useEffect(() => { fetchHistory() }, [fetchHistory])
+  useEffect(() => { fetchSessions() }, [fetchSessions])
 
   const handleValidate = useCallback(async (text, sourceClass) => {
     setValidateLoading(true)
@@ -235,9 +282,10 @@ export default function App() {
         const motorText = motorDet?.ocr_text || ''
         let match = null
         let similarity = 0
-        if (motorText && etiquetaText) {
+        const sourceText = barcodeText || etiquetaText
+        if (motorText && sourceText) {
           const a = motorText.replace(/\s/g, '')
-          const b = etiquetaText.replace(/\s/g, '')
+          const b = sourceText.replace(/\s/g, '')
           const maxLen = Math.max(a.length, b.length)
           if (maxLen > 0) {
             const same = [...a].filter((c, i) => c === b[i]).length
@@ -245,8 +293,24 @@ export default function App() {
             match = similarity >= 0.85
           }
         }
-        setValidationResult({ match, similarity, motorText, etiquetaText })
-        fetchHistory()
+        setValidationResult({ match, similarity, motorText, etiquetaText: sourceText })
+        setMotorRecordId(res.data.data.id)
+        setMotorImageUrl(res.data.data.image_url)
+        if (labelRecordId) {
+          axios.post(`${API_BASE}/api/v1/session/save`, {
+            label_id: labelRecordId,
+            motor_id: res.data.data.id,
+            source: res.data.data.source || '',
+            barcode_text: barcodeText,
+            judged_text: barcodeText,
+            ocr_text: sourceText,
+            motor_text: motorText,
+            match_result: match,
+            similarity,
+            label_image_url: labelImageUrl,
+            motor_image_url: res.data.data.image_url,
+          }, { timeout: 10000 }).then(() => fetchSessions()).catch(() => {})
+        }
       } else {
         setValidationError(res.data.error || 'Error al procesar la imagen')
       }
@@ -254,7 +318,7 @@ export default function App() {
       setValidationError(err.response?.data?.detail || err.message || 'Error de conexión')
     }
     setValidationStep('result')
-  }, [etiquetaText])
+  }, [etiquetaText, barcodeText, labelImageUrl])
 
   const handleReset = useCallback(() => {
     if (pollRef.current) clearInterval(pollRef.current)
@@ -269,8 +333,17 @@ export default function App() {
     setShowHistory(false)
     setValidationStep(null)
     setEtiquetaText('')
+    setBarcodeText('')
+    setBarcodeValidated(false)
+    setBarcodeLoading(false)
     setValidationResult(null)
     setValidationError(null)
+    setLabelRecordId(null)
+    setMotorRecordId(null)
+    setLabelImageUrl(null)
+    setMotorImageUrl(null)
+    setShowComparison(false)
+    inspectedRef.current = null
   }, [])
 
   const handleSelectResult = useCallback((idx) => {
@@ -278,6 +351,7 @@ export default function App() {
   }, [])
 
   const handleHistorySelect = useCallback((item) => {
+    inspectedRef.current = null
     const fakeResult = {
       id: item.id,
       source: item.source || item.id,
@@ -299,10 +373,6 @@ export default function App() {
       return merged
     })
   }, [])
-
-  const historyItems = results.length > 0
-    ? [...results.map((r, i) => ({ ...r, _idx: i, _fromSession: true })), ...historyData.map((h) => ({ ...h, _idx: -1, _fromSession: false }))]
-    : historyData.map((h) => ({ ...h, _idx: -1, _fromSession: false }))
 
   return (
     <div className="h-screen w-screen bg-dragon-bg text-dragon-fg font-mono flex flex-col overflow-hidden">
@@ -357,32 +427,10 @@ export default function App() {
             </div>
           </div>
 
-          <div className={`flex flex-col gap-3 ${showHistory && isMultiple ? 'w-[35%]' : 'w-80'} min-w-0 ml-3 transition-all duration-300`}>
-            <div className="h-28 shrink-0">
-              <StatusBadge
-                matchStatus={currentFrame ? (currentFrame.detections?.some((d) => d.is_motor === false) ? false : !!currentFrame.ocr_text) : null}
-                processing={processing}
-              />
-            </div>
+          <div className={`flex flex-col ${showHistory && isMultiple ? 'w-[35%]' : 'w-80'} min-w-0 ml-3 transition-all duration-300`}>
             <div className="flex-1 min-h-0">
-              <ResultCard
-                result={currentFrame ? {
-                  id: currentResult?.id, source: currentResult?.source, timestamp: currentResult?.timestamp,
-                  detections: currentFrame.detections || [], processing_time_ms: currentResult?.processing_time_ms,
-                } : null}
-                processing={processing}
-              />
+              <HistoryGrid sessions={sessions} onRefresh={fetchSessions} />
             </div>
-            {done && !processing && (() => { const v = getValidateInfo(); return v ? (
-              <button onClick={() => setValidateDialog(v)}
-                className="h-9 w-full rounded-md font-bold text-[11px] tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 hover:border-dragon-blue/60 active:bg-dragon-border2 shrink-0"
-              >VALIDAR CON {v.targetLabel}</button>
-            ) : null })()}
-            {hasHistory && showHistory && (
-              <div className="h-[35%] shrink-0">
-                <HistoryGrid items={historyItems} selectedId={currentResult?.id || null} onSelect={handleHistorySelect} onRefresh={fetchHistory} />
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -417,40 +465,21 @@ export default function App() {
           )}
 
           {mobileTab === 'details' && (
-            <div className="flex-1 overflow-y-auto px-3 pb-2 pt-1 flex flex-col gap-2">
-              <div className="h-24 shrink-0">
-                <StatusBadge
-                  matchStatus={currentFrame ? (currentFrame.detections?.some((d) => d.is_motor === false) ? false : !!currentFrame.ocr_text) : null}
-                  processing={processing}
-                />
-              </div>
-              <div className="flex-1 min-h-0">
-                <ResultCard
-                  result={currentFrame ? {
-                    id: currentResult?.id, source: currentResult?.source, timestamp: currentResult?.timestamp,
-                    detections: currentFrame.detections || [], processing_time_ms: currentResult?.processing_time_ms,
-                  } : null}
-                  processing={processing}
-                />
-              </div>
-              {done && !processing && (() => { const v = getValidateInfo(); return v ? (
-                <button onClick={() => setValidateDialog(v)}
-                  className="h-10 w-full rounded-md font-bold text-xs tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 active:bg-dragon-border2 shrink-0"
-                >VALIDAR CON {v.targetLabel}</button>
-              ) : null })()}
+            <div className="flex-1 px-2 pb-1 pt-1 min-h-0">
+              <HistoryGrid sessions={sessions} onRefresh={fetchSessions} />
             </div>
           )}
 
           {mobileTab === 'history' && (
             <div className="flex-1 px-2 pb-1 pt-1 min-h-0">
-              <HistoryGrid items={historyItems} selectedId={currentResult?.id || null} onSelect={handleHistorySelect} onRefresh={fetchHistory} />
+              <HistoryGrid sessions={sessions} onRefresh={fetchSessions} />
             </div>
           )}
 
           <div className="flex items-stretch border-t border-dragon-border bg-dragon-surface shrink-0">
             {[
               { key: 'view', label: 'VIEW', icon: '\u{1F4F7}' },
-              { key: 'details', label: 'DETALLES', icon: '\u{2139}' },
+              { key: 'details', label: 'REPORTE', icon: '\u{1F4CA}' },
               { key: 'history', label: 'HISTORIAL', icon: '\u{1F4CB}' },
             ].map((tab) => (
               <button
@@ -480,6 +509,18 @@ export default function App() {
         />
       )}
 
+      {barcodeLoading && !validationStep && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-0">
+          <div className="bg-dragon-surface rounded-xl border border-dragon-border w-full max-w-[400px] mx-auto flex flex-col shadow-2xl px-5 py-8">
+            <div className="flex flex-col items-center gap-4 text-center">
+              <div className="inline-block w-10 h-10 border-3 border-dragon-yellow border-t-transparent rounded-full animate-spin" />
+              <div className="text-dragon-fg text-sm font-bold tracking-wider">SCANEANDO ETIQUETA...</div>
+              <div className="text-dragon-gray2 text-xs">Leyendo código de barras y texto</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {validationStep === 'prompt' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-0">
           <div className="bg-dragon-surface rounded-xl border border-dragon-border w-full max-w-[480px] mx-auto flex flex-col shadow-2xl">
@@ -491,8 +532,13 @@ export default function App() {
               <button onClick={() => setValidationStep(null)} className="text-dragon-gray2 hover:text-dragon-fg text-lg leading-none">&times;</button>
             </div>
             <div className="px-5 py-4 border-b border-dragon-border bg-dragon-input/50">
-              <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto detectado en etiqueta</div>
-              <div className="text-sm font-mono text-dragon-yellow font-bold">{etiquetaText}</div>
+              <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Código de barras</div>
+              <div className="flex items-center gap-2">
+                <div className="text-sm font-mono text-dragon-yellow font-bold">{barcodeText || etiquetaText}</div>
+                {barcodeValidated && (
+                  <div className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-dragon-green/20 text-dragon-green">✓</div>
+                )}
+              </div>
             </div>
             <div className="px-5 py-6 flex flex-col items-center gap-4">
               <div className="text-dragon-gray2 text-sm text-center">
@@ -547,8 +593,8 @@ export default function App() {
             ) : (
               <div className="px-5 py-4 space-y-3">
                 <div className="bg-dragon-input/50 rounded-lg border border-dragon-border p-3">
-                  <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto de etiqueta</div>
-                  <div className="text-sm font-mono text-dragon-yellow font-bold">{etiquetaText}</div>
+                  <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Código de barras</div>
+                  <div className="text-sm font-mono text-dragon-yellow font-bold">{barcodeText || etiquetaText}</div>
                 </div>
                 <div className="bg-dragon-input/50 rounded-lg border border-dragon-border p-3">
                   <div className="text-[10px] text-dragon-gray2 uppercase tracking-wider mb-1">Texto del motor</div>
@@ -580,6 +626,15 @@ export default function App() {
             )}
 
             <div className="px-5 py-3 border-t border-dragon-border flex justify-center gap-3">
+              {labelImageUrl && motorImageUrl && (
+                <button
+                  onClick={() => setShowComparison(true)}
+                  className="h-8 w-8 flex items-center justify-center rounded-md text-sm bg-dragon-input border border-dragon-gray3/40 hover:bg-dragon-border2 select-none"
+                  title="Visualizar ambas imágenes"
+                >
+                  &#128065;
+                </button>
+              )}
               <button
                 onClick={() => { setValidationStep('prompt'); setValidationResult(null); setValidationError(null) }}
                 className="h-8 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 select-none"
@@ -592,6 +647,46 @@ export default function App() {
               >
                 CERRAR
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showComparison && labelImageUrl && motorImageUrl && (
+        <div className="fixed inset-0 z-[60] flex flex-col bg-black/95" onClick={() => setShowComparison(false)}>
+          <div className="flex items-center justify-between px-5 py-3 shrink-0 bg-dragon-surface border-b border-dragon-border">
+            <span className="text-sm font-bold text-dragon-fg tracking-wider">COMPARAR</span>
+            <button
+              onClick={() => setShowComparison(false)}
+              className="text-dragon-gray2 hover:text-dragon-fg text-xl leading-none"
+            >
+              &times;
+            </button>
+          </div>
+          <div className="flex-1 flex flex-col sm:flex-row min-h-0" onClick={(e) => e.stopPropagation()}>
+            <div className="flex-1 flex flex-col min-h-0 border-b sm:border-b-0 sm:border-r border-dragon-border/50">
+              <div className="px-4 py-2 text-[10px] uppercase tracking-wider text-dragon-yellow font-bold bg-dragon-input/30 shrink-0">
+                ETIQUETA
+              </div>
+              <div className="flex-1 flex items-center justify-center p-2 min-h-0 bg-black">
+                <img
+                  src={`${API_BASE}${labelImageUrl}`}
+                  alt="etiqueta"
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+            </div>
+            <div className="flex-1 flex flex-col min-h-0">
+              <div className="px-4 py-2 text-[10px] uppercase tracking-wider text-dragon-green font-bold bg-dragon-input/30 shrink-0">
+                MOTOR
+              </div>
+              <div className="flex-1 flex items-center justify-center p-2 min-h-0 bg-black">
+                <img
+                  src={`${API_BASE}${motorImageUrl}`}
+                  alt="motor"
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
             </div>
           </div>
         </div>

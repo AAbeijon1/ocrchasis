@@ -98,3 +98,55 @@ class AsyncProcessPollResponse(BaseModel):
     output_dir: str | None = None
     frames: list[ProcessedFrame]
     error: str | None = None
+    video_name: str | None = None
+
+
+class LabelInspectResult(BaseModel):
+    id: str
+    barcode_text: str | None = None
+    ocr_text: str | None = None
+    judged_text: str | None = None
+    barcode_validated: bool = False
+    image_url: str | None = None
+    detections: list[DetectionResult] = []
+
+
+class LabelInspectResponse(BaseModel):
+    success: bool
+    data: LabelInspectResult | None = None
+    error: str | None = None
+
+
+class SaveSessionRequest(BaseModel):
+    label_id: str
+    motor_id: str
+    source: str | None = None
+    barcode_text: str | None = None
+    judged_text: str | None = None
+    ocr_text: str | None = None
+    motor_text: str | None = None
+    match_result: bool | None = None
+    similarity: float | None = None
+    label_image_url: str | None = None
+    motor_image_url: str | None = None
+
+
+class SessionReportItem(BaseModel):
+    id: str
+    timestamp: datetime | None = None
+    source: str | None = None
+    barcode_text: str | None = None
+    judged_text: str | None = None
+    ocr_text: str | None = None
+    motor_text: str | None = None
+    match_result: bool | None = None
+    similarity: float | None = None
+    label_image_url: str | None = None
+    motor_image_url: str | None = None
+    matched_label_image_url: str | None = None
+    matched_motor_image_url: str | None = None
+
+
+class SessionReportResponse(BaseModel):
+    success: bool
+    sessions: list[SessionReportItem] = []

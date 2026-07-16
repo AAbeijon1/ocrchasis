@@ -22,7 +22,7 @@
                         │                     │                     │
                         ▼                     ▼                     ▼
                ╔══════════════════════════════════════════════════════════════╗
-                ║               FASTAPI - main.py (puerto 8000)              ║
+                 ║               FASTAPI - main.py (puerto 8005)              ║
                 ║  - Middleware: CORS, RequestLogMiddleware                   ║
                 ║  - Sirve /uploads, /outputs, / (frontend dist)             ║
                 ║  - Startup: retry DB (10 intentos x 2s), crea tablas      ║
@@ -47,8 +47,10 @@
                                                │
                                                ▼
                     ┌─────────────────────────────────────────────────────┐
-                    │              POSTGRESQL - inspection_records        │
-                    │  (database.py + models.py)                         │
+                     │              POSTGRESQL                                    │
+                     │  - inspection_records (inspecciones individuales)           │
+                     │  - validation_sessions (sesiones label+motor agrupadas)     │
+                     │  (database.py + models.py)                                 │
                     └─────────────────────────────────────────────────────┘
 
 ========================================================================================================
@@ -388,6 +390,73 @@
   └─────────────────────────────────────────────────────────────┘
 
 ========================================================================================================
+                         FLUJO DE VALIDACIÓN DE ETIQUETA vs MOTOR
+========================================================================================================
+
+  ┌──────────────┐
+  │ 1. SUBIR     │
+  │  ETIQUETA    │
+  └──────┬───────┘
+         │
+         ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ POST /process-video → detecta netiqueta, OCR                │
+  │ Luego POST /inspect-label (automático) → barcode + judge    │
+  │                                                             │
+  │ Los registros se guardan en inspection_records:              │
+  │   - process-video: detections vacío (["[]"]), sin barcode   │
+  │   - inspect-label: detections con netiqueta + barcode       │
+  │ Frontend agrupa por source, prioriza el que tiene barcode   │
+  │ Guarda labelImageUrl en estado                              │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ 2. SUBIR MOTOR                                             │
+  │                                                             │
+  │ POST /api/v1/inspect (foto del motor)                       │
+  │   → YOLO busca nmotor, OCR del número de chasis             │
+  │   → Guarda en inspection_records con nmotor detection       │
+  │   → Guarda motorImageUrl en estado                          │
+  │                                                             │
+  │ Frontend compara label_text vs motor_text del mismo source   │
+  │ Muestra resultado OK/NG con % de similitud                  │
+  │                                                             │
+  │ Botón 👁 "VISUALIZAR" → modal split-screen:                │
+  │   ┌───────────────────┬───────────────────┐                │
+  │   │    ETIQUETA       │      MOTOR        │                │
+  │   │   (imagen)        │    (imagen)       │                │
+  │   └───────────────────┴───────────────────┘                │
+  │   El usuario verifica visualmente si detectó bien           │
+  └─────────────────────────┬───────────────────────────────────┘
+                            │
+                            ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ 3. REPORTE                                                │
+  │                                                             │
+  │ GET /api/v1/sessions/report                                 │
+  │   → Agrupa inspection_records por source filename           │
+  │   → Clasifica: netiqueta → ETIQUETA, nmotor → MOTOR        │
+  │   → Si mismo source tiene ambos → merge en 1 fila          │
+  │   → Calcula match automático                                │
+  │                                                             │
+  │ Interacción del usuario:                                     │
+  │   • Buscador: filtra por archivo, texto, barcode, motor     │
+  │   • Click en fila → modal DETALLE:                          │
+  │     ┌─────────────────┬─────────────────┐                  │
+  │     │   ETIQUETA img  │   MOTOR img     │                  │
+  │     ├─────────────────┴─────────────────┤                  │
+  │     │ TEXTO · MOTOR · BARRAS · MATCH    │                  │
+  │     └───────────────────────────────────┘                  │
+  │                                                             │
+  │ Columnas: # │ FECHA │ ARCHIVO │ ETIQUETA (img) │ MOTOR     │
+  │           (img) │ TEXTO │ COD.BARRAS │ MATCH               │
+  │                                                             │
+  │ Nota: process-video records (detections vacío) se ignoran   │
+  │ si ya existe un inspect-label record para el mismo source   │
+  └─────────────────────────────────────────────────────────────┘
+
+========================================================================================================
                          REGLAS DE ORO - VALIDACIONES CLAVE
 ========================================================================================================
 
@@ -499,22 +568,23 @@
   │  ├── config.py            → Config: carga .env raíz, DATA_DIR, paths absolutos (UPLOAD_DIR,          │
   │  │                          OUTPUT_DIR), umbrales DETECTION_CONFIDENCE, OCR_MIN_CONFIDENCE             │
   │  ├── database.py          → Engine SQLAlchemy, SessionLocal, get_db(), Base declarativa              │
-  │  ├── models.py            → InspectionRecord (SQLAlchemy model): id, timestamp, detecciones, OCR,    │
-  │  │                          stream_id (nullable)                                                      │
+  │  ├── models.py            → InspectionRecord + ValidationSession (SQLAlchemy models)                │                                                      │
   │  ├── schemas.py           → Pydantic schemas: BoundingBox, DetectionResult, InspectionResult, etc.  │
   │  ├── process_worker.py    → Worker independiente (subprocess) para procesar video pesado             │
   │  │                          - NMS, filtros físicos, ventanas temporales, OCR                         │
   │  │                                                                                                   │
   │  ├── routers/                                                                                        │
   │  │   └── inspection.py    → TODOS los endpoints API:                                                 │
-  │  │        POST /inspect              → Análisis sincrónico de imagen (o primer frame de video)       │
+  │  │        POST /inspect              → Análisis sincrónico de imagen (auto-procesamiento)           │
+  │  │        POST /inspect-label        → Inspección de etiqueta: barcode + OCR + judge IA           │
   │  │        POST /process-video        → Inicia procesamiento asíncrono de video                       │
   │  │        GET  /process/{id}/poll    → Polling de proceso asíncrono                                  │
   │  │        GET  /results              → Historial paginado desde DB (skip/limit)                      │
-  │  │        GET  /results/history      → Historial desde DB con fallback a carpeta outputs             │
   │  │        GET  /results/{id}         → Detalle de un resultado                                       │
   │  │        POST /results/clear        → Borra historial                                               │
-  │  │        POST /validate             → Busca coincidencias de texto OCR en el historial              │
+  │  │        POST /validate             → Valida coincidencia OCR entre foto de etiqueta y motor       │
+  │  │        GET  /sessions/report      → Reporte tabla desde inspection_records con imágenes          │
+  │  │        POST /session/save         → Guarda sesión validación (label + motor + match)             │
   │  │        POST /stream/start         → Inicia streaming en vivo                                      │
   │  │        POST /stream/{id}/stop     → Detiene streaming                                             │
   │  │        GET  /stream/{id}/latest   → Último resultado del stream                                   │
@@ -522,19 +592,6 @@
   │  │        GET  /debug/test-detect    → Debug: test de detección en imágenes de prueba                │
   │  │                                                                                                   │
   │  └── services/                                                                                       │
-  │      ├── yolo_detector.py      → Wrapper thread-safe de YOLO: carga modelo una vez por hilo,         │
-  │      │                          detect(image) → lista[BoundingBox] filtrados por confianza            │
-  │      ├── openrouter_ocr.py     → OCR con IA vía OpenRouter:                                          │
-  │      │                          - classify_bbox: clasifica MOTOR/ETIQUETA/FONDO                       │
-  │      │                          - read_motor_number: lee serial estampado                            │
-  │      │                          - read_label_text: lee texto de etiquetas (netiqueta)                 │
-  │      │                          - inspect_bbox: combina clasificación + lectura                       │
-  │      │                          - extract_text: OCR genérico (usado en streaming)                     │
-  │      └── video_processor.py    → Streaming en vivo:                                                  │
-  │                                 - start_stream: lanza thread que captura frames de cámara            │
-  │                                 - stop_stream, get_stream, list_streams                              │
-  │                                 - _process_frame: YOLO + extract_text genérico por frame             │
-  │                                 - _save_result: guarda frame + resultado JSON                        │
   │                                                                                                      │
   │  scripts/                           → Scripts utilitarios (ejecución manual)                         │
   │  ├── __init__.py                    → Package vacío                                                  │
@@ -558,7 +615,7 @@
   │  .env.example              → Plantilla con placeholders para crear frontend/.env                     │
   │  index.html                → HTML entry point (Motor Inspection HMI)                                 │
   │  package.json              → Dependencias: React 18, Vite 6, Tailwind, Axios, Capacitor              │
-  │  vite.config.js            → Vite config: proxy /api, /uploads, /outputs → backend:8000             │
+  │  vite.config.js            → Vite config: proxy /api, /uploads, /outputs → backend:8005             │
   │  tailwind.config.js        → Tema oscuro: colores dragon (panel, surface, ok-bright, ng-bright)     │
   │  postcss.config.js         → PostCSS con Tailwind y Autoprefixer                                     │
   │  capacitor.config.json     → Config Capacitor: appId=com.LaEmilia.motorinspection                    │
@@ -569,12 +626,11 @@
   │  ├── config.js             → API_BASE = VITE_API_URL || window.location.origin                       │
   │  ├── App.jsx               → Componente principal: estado global, polling, orquestación              │
   │  └── components/                                                                                     │
-  │      ├── ControlPanel.jsx  → TopBar: selector archivos, cámara, PROCESAR, RESET, HISTORIAL           │
+  │      ├── ControlPanel.jsx  → TopBar: selector archivos, cámara, RESET (sin PROCESAR,               │
+  │      │                          procesamiento automático al seleccionar archivo)                   │
   │      ├── ImageViewer.jsx   → Canvas con detecciones dibujadas (bbox + OCR character grid)           │
-  │      ├── ResultsPanel.jsx  → Panel lateral: muestra detecciones, confianza, tiempos                  │
-  │      ├── StatusPanel.jsx   → Badge grande: OK (verde glow) / NG (rojo glow) / STANDBY / SCANNING     │
-  │      ├── HistoryPanel.jsx  → Grid de thumbnails con match info, botón LIMPIAR                        │
-  │      └── ValidateDialog.jsx → Diálogo: busca coincidencias de OCR en el historial                    │
+  │      ├── ValidateDialog.jsx → Diálogo de validación cruzada entre OCR y búsqueda en historial      │
+  │      └── ReportTable.jsx   → Tabla reporte desde DB: fecha, archivo, imagen, texto, match          │
   │                                                                                                      │
   │  dist/                     → Frontend compilado (build Vite)                                         │
   │  android/                  → Proyecto Capacitor Android                                              │
