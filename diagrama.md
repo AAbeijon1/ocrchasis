@@ -2,9 +2,9 @@
 
 > **Versión:** `v1.0-casamiento`
 > **Tag de rollback:** `git checkout v1.0-casamiento`
-> **Commit:** `8cd8206`
+> **Commit:** `8104549`
 > **Comando restore:** `git reset --hard v1.0-casamiento && git clean -fd`
-> **Incluye:** Reporte agrupado, casamiento (matched images), modal split-screen comparación, buscador, modal detalle al clickear fila
+> **Incluye:** Reporte agrupado, casamiento (matched images), modal split-screen comparación, buscador, modal detalle al clickear fila, flujo inverso (motor → etiqueta)
 
 ```
 ========================================================================================================
@@ -396,70 +396,69 @@
   └─────────────────────────────────────────────────────────────┘
 
 ========================================================================================================
-                         FLUJO DE VALIDACIÓN DE ETIQUETA vs MOTOR
+                          FLUJO DE VALIDACIÓN DE ETIQUETA vs MOTOR
 ========================================================================================================
 
-  ┌──────────────┐
-  │ 1. SUBIR     │
-  │  ETIQUETA    │
-  └──────┬───────┘
-         │
-         ▼
+  El flujo es BIDIRECCIONAL: funciona detectando primero etiqueta o primero motor.
+
+  ┌──────────────────────────────────────────────────────────────────────────────────────────────┐
+  │                                                                                              │
+  │   ¿Qué detectó process-video?                                                                │
+  │                                                                                              │
+  │        netiqueta                          nmotor                                             │
+  │          │                                  │                                                │
+  │          ▼                                  ▼                                                │
+  │   ┌──────────────┐                  ┌──────────────┐                                        │
+  │   │ FLUJO NORMAL │                  │ FLUJO INVERSO│                                        │
+  │   └──────┬───────┘                  └──────┬───────┘                                        │
+  │          │                                  │                                                │
+  │          ▼                                  ▼                                                │
+  │    Llama /inspect-label              Guarda motorFirstText                                   │
+  │    → barcode + OCR label             → isReverse = true                                      │
+  │    → labelRecordId                   → motorFirstRecordId                                    │
+  │    → labelImageUrl                   → motorFirstImageUrl                                    │
+  │          │                                  │                                                │
+  │          ▼                                  ▼                                                │
+  │   ┌──────────────┐                  ┌──────────────────┐                                    │
+  │   │ PIDE SUBIR   │                  │  PIDE SUBIR      │                                    │
+  │   │ MOTOR        │                  │  ETIQUETA        │                                    │
+  │   └──────┬───────┘                  └──────┬───────────┘                                    │
+  │          │                                  │                                                │
+  │          ▼                                  ▼                                                │
+  │   POST /inspect                    POST /inspect-label                                        │
+  │   → OCR del motor                  → barcode + OCR label                                     │
+  │   → motorText                      → labelText                                               │
+  │          │                                  │                                                │
+  │          ▼                                  ▼                                                │
+  │   Compara barcodeText/etiquetaText    Compara labelText                                      │
+  │   vs motorText                       vs motorFirstText                                       │
+  │          │                                  │                                                │
+  │          └─────────────┬────────────────────┘                                                │
+  │                        ▼                                                                      │
+  │                 POST /session/save                                                            │
+  │                 (crea ValidationSession con label_id + motor_id)                              │
+  │                        │                                                                      │
+  │                        ▼                                                                      │
+  │                 Muestra resultado OK/NG                                                       │
+  │                 Botón 👁 → split-screen ETIQUETA | MOTOR                                     │
+  │                                                                                              │
+  └──────────────────────────────────────────────────────────────────────────────────────────────┘
+
   ┌─────────────────────────────────────────────────────────────┐
-  │ POST /process-video → detecta netiqueta, OCR                │
-  │ Luego POST /inspect-label (automático) → barcode + judge    │
-  │                                                             │
-  │ Los registros se guardan en inspection_records:              │
-  │   - process-video: detections vacío (["[]"]), sin barcode   │
-  │   - inspect-label: detections con netiqueta + barcode       │
-  │ Frontend agrupa por source, prioriza el que tiene barcode   │
-  │ Guarda labelImageUrl en estado                              │
-  └─────────────────────────┬───────────────────────────────────┘
-                            │
-                            ▼
+  │ Las imágenes se muestran siempre en ambas mitades:          │
+  │  - Si clickea etiqueta → ETIQUETA propia + MOTOR linkeado  │
+  │  - Si clickea motor    → MOTOR propio + ETIQUETA linkeada  │
+  │  (usando matched_label_image_url / matched_motor_image_url │
+  │   desde la ValidationSession)                               │
+  └─────────────────────────────────────────────────────────────┘
+
   ┌─────────────────────────────────────────────────────────────┐
-  │ 2. SUBIR MOTOR                                             │
-  │                                                             │
-  │ POST /api/v1/inspect (foto del motor)                       │
-  │   → YOLO busca nmotor, OCR del número de chasis             │
-  │   → Guarda en inspection_records con nmotor detection       │
-  │   → Guarda motorImageUrl en estado                          │
-  │                                                             │
-  │ Frontend compara label_text vs motor_text del mismo source   │
-  │ Muestra resultado OK/NG con % de similitud                  │
-  │                                                             │
   │ Botón 👁 "VISUALIZAR" → modal split-screen:                │
   │   ┌───────────────────┬───────────────────┐                │
   │   │    ETIQUETA       │      MOTOR        │                │
   │   │   (imagen)        │    (imagen)       │                │
   │   └───────────────────┴───────────────────┘                │
   │   El usuario verifica visualmente si detectó bien           │
-  └─────────────────────────┬───────────────────────────────────┘
-                            │
-                            ▼
-  ┌─────────────────────────────────────────────────────────────┐
-  │ 3. REPORTE                                                │
-  │                                                             │
-  │ GET /api/v1/sessions/report                                 │
-  │   → Agrupa inspection_records por source filename           │
-  │   → Clasifica: netiqueta → ETIQUETA, nmotor → MOTOR        │
-  │   → Si mismo source tiene ambos → merge en 1 fila          │
-  │   → Calcula match automático                                │
-  │                                                             │
-  │ Interacción del usuario:                                     │
-  │   • Buscador: filtra por archivo, texto, barcode, motor     │
-  │   • Click en fila → modal DETALLE:                          │
-  │     ┌─────────────────┬─────────────────┐                  │
-  │     │   ETIQUETA img  │   MOTOR img     │                  │
-  │     ├─────────────────┴─────────────────┤                  │
-  │     │ TEXTO · MOTOR · BARRAS · MATCH    │                  │
-  │     └───────────────────────────────────┘                  │
-  │                                                             │
-  │ Columnas: # │ FECHA │ ARCHIVO │ ETIQUETA (img) │ MOTOR     │
-  │           (img) │ TEXTO │ COD.BARRAS │ MATCH               │
-  │                                                             │
-  │ Nota: process-video records (detections vacío) se ignoran   │
-  │ si ya existe un inspect-label record para el mismo source   │
   └─────────────────────────────────────────────────────────────┘
 
 ========================================================================================================
