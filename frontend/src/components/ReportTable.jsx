@@ -1,9 +1,10 @@
 import { useState, useMemo } from 'react'
 import API_BASE from '../config.js'
 
-export default function ReportTable({ sessions, onRefresh, onSelect }) {
+export default function ReportTable({ sessions, onRefresh, onSelect, refreshing }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [detailItem, setDetailItem] = useState(null)
+  const [enlargeImage, setEnlargeImage] = useState(null)
 
   const filtered = useMemo(() => {
     if (!searchQuery.trim()) return sessions
@@ -56,8 +57,12 @@ export default function ReportTable({ sessions, onRefresh, onSelect }) {
                 </button>
               )}
             </div>
-            <button onClick={onRefresh} className="px-2 py-1 rounded text-[9px] bg-dragon-blue/10 text-dragon-blue border border-dragon-blue/30 hover:bg-dragon-blue/20 transition-all">
-              RECARGAR
+            <button
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="px-2 py-1 rounded text-[9px] bg-dragon-blue/10 text-dragon-blue border border-dragon-blue/30 hover:bg-dragon-blue/20 transition-all disabled:opacity-40"
+            >
+              {refreshing ? '...' : 'RECARGAR'}
             </button>
           </div>
         </div>
@@ -157,7 +162,8 @@ export default function ReportTable({ sessions, onRefresh, onSelect }) {
                 <div className="px-4 py-2 text-[10px] uppercase tracking-wider text-dragon-yellow font-bold bg-dragon-input/30 shrink-0">
                   ETIQUETA
                 </div>
-                <div className="flex-1 flex items-center justify-center p-2 bg-black min-h-[200px] sm:min-h-0">
+                <div className="flex-1 flex items-center justify-center p-2 bg-black min-h-[200px] sm:min-h-0 cursor-pointer"
+                  onClick={(e) => { e.stopPropagation(); setEnlargeImage(detailItem.label_image_url || detailItem.matched_label_image_url) }}>
                   {detailItem.label_image_url || detailItem.matched_label_image_url ? (
                     <img src={`${API_BASE}${detailItem.label_image_url || detailItem.matched_label_image_url}`} alt="etiqueta"
                       className="max-h-full max-w-full object-contain" />
@@ -170,7 +176,8 @@ export default function ReportTable({ sessions, onRefresh, onSelect }) {
                 <div className="px-4 py-2 text-[10px] uppercase tracking-wider text-dragon-green font-bold bg-dragon-input/30 shrink-0">
                   MOTOR
                 </div>
-                <div className="flex-1 flex items-center justify-center p-2 bg-black min-h-[200px] sm:min-h-0">
+                <div className="flex-1 flex items-center justify-center p-2 bg-black min-h-[200px] sm:min-h-0 cursor-pointer"
+                  onClick={(e) => { e.stopPropagation(); setEnlargeImage(detailItem.motor_image_url || detailItem.matched_motor_image_url) }}>
                   {detailItem.motor_image_url || detailItem.matched_motor_image_url ? (
                     <img src={`${API_BASE}${detailItem.motor_image_url || detailItem.matched_motor_image_url}`} alt="motor"
                       className="max-h-full max-w-full object-contain" />
@@ -213,6 +220,23 @@ export default function ReportTable({ sessions, onRefresh, onSelect }) {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {enlargeImage && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/95" onClick={() => setEnlargeImage(null)}>
+          <button
+            onClick={() => setEnlargeImage(null)}
+            className="absolute top-4 right-4 text-dragon-gray2 hover:text-dragon-fg text-2xl leading-none z-10"
+          >
+            &times;
+          </button>
+          <img
+            src={`${API_BASE}${enlargeImage}`}
+            alt="ampliada"
+            className="max-h-[95vh] max-w-[95vw] object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </>

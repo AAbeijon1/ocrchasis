@@ -1,10 +1,7 @@
 # DIAGRAMA DE ARQUITECTURA - MOTOR INSPECTION (REGLAS DE ORO)
 
-> **Versión:** `v1.0-casamiento`
-> **Tag de rollback:** `git checkout v1.0-casamiento`
-> **Commit:** `8104549`
-> **Comando restore:** `git reset --hard v1.0-casamiento && git clean -fd`
-> **Incluye:** Reporte agrupado, casamiento (matched images), modal split-screen comparación, buscador, modal detalle al clickear fila, flujo inverso (motor → etiqueta), generación PDF de etiqueta con código de barras
+> **Versión:** `v2.0-refactor`
+> **Incluye:** Backend refactorizado en 6 routers + 4 services (<250 líneas c/u), frontend refactorizado en hooks + componentes, process_worker <200 líneas, limpieza automática de procesos previos en puerto, worker_helpers extraído
 
 ```
 ========================================================================================================
@@ -27,29 +24,57 @@
                └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
                         │                     │                     │
                         ▼                     ▼                     ▼
-               ╔══════════════════════════════════════════════════════════════╗
-                 ║               FASTAPI - main.py (puerto 8005)              ║
-                ║  - Middleware: CORS, RequestLogMiddleware                   ║
-                ║  - Sirve /uploads, /outputs, / (frontend dist)             ║
-                ║  - Startup: retry DB (10 intentos x 2s), crea tablas      ║
-                ║  - Log de entradas previas en OUTPUT_DIR (persistencia)    ║
-                ║  - Validación: warning si OPENROUTER_API_KEY vacía         ║
-                ║  - Endpoints: /api/v1/*                                    ║
-               ╚══════════════════════════════════════════════════════════════╝
-                               │                    │                    │
-                               ▼                    ▼                    ▼
-                    ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
-                    │  inspection.py   │  │  process_worker  │  │ video_processor  │
-                    │  (routers)       │  │  (subprocess)    │  │ (streaming)      │
-                    └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
-                             │                     │                     │
-                             ▼                     ▼                     ▼
-                    ╔════════════════════════════════════════════════════════╗
-                    ║              PROCESAMIENTO CENTRAL                    ║
-                    ║                                                      ║
-                    ║  1. YOLO Detector   (yolo_detector.py)               ║
-                    ║  2. OpenRouter OCR  (openrouter_ocr.py)              ║
-                    ╚════════════════════════════════════════════════════════╝
+                ╔══════════════════════════════════════════════════════════════╗
+                  ║               FASTAPI - main.py (puerto 8005)              ║
+                 ║  - Middleware: CORS, RequestLogMiddleware                   ║
+                 ║  - Sirve /uploads, /outputs                               ║
+                 ║  - Sirve / (frontend dist) solo si existe (modo prod)     ║
+                 ║  - Startup: retry DB (10 intentos x 2s), crea tablas      ║
+                 ║  - Log de entradas previas en OUTPUT_DIR (persistencia)    ║
+                 ║  - Validación: warning si OPENROUTER_API_KEY vacía         ║
+                 ║  - Endpoints: /api/v1/* via 6 routers                      ║
+                ╚══════════════════════════════════════════════════════════════╝
+                    │            │           │         │          │         │
+                    ▼            ▼           ▼         ▼          ▼         ▼
+             ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐
+             │ inspect  │ │ process  │ │ sessions │ │ results  │ │ streams  │ │  label   │
+             │ (216 ln) │ │  (49 ln) │ │(117 ln)  │ │(226 ln)  │ │  (40 ln) │ │ (55 ln)  │
+             │/inspect  │ │/process  │ │/sessions │ │/results  │ │/stream/* │ │/label/   │
+             │/inspect- │ │-video    │ │/session  │ │/validate │ │          │ │ generate │
+             │  label   │ │/poll     │ │/save     │ │/clear    │ │          │ │          │
+             └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └──────────┘ └──────────┘
+                  │            │            │            │
+                  ▼            ▼            ▼            ▼
+                  ╔════════════════════════════════════════════════════════════════╗
+                  ║                    SERVICIOS COMPARTIDOS                      ║
+                  ║                                                              ║
+                  ║  router_helpers.py (126 ln) — is_video, build_image_url,     ║
+                  ║    get_detections, compute_match_info, draw_annotations,     ║
+                  ║    save_record_to_db, process_window                          ║
+                  ║                                                              ║
+                  ║  process_queue.py (149 ln) — PROCESS_QUEUE, queue worker,    ║
+                  ║    _process_worker (lanza subprocess), get_active_process    ║
+                  ║                                                              ║
+                  ║  worker_helpers.py (87 ln) — log, iou, nms, is_video,        ║
+                  ║    inspect_bbox, read_label, draw_detections, compute_match, ║
+                  ║    match_from_detections, format_combined_text, save_output  ║
+                  ╚═══════════════════════════════════════════════════════════════╝
+                                │                    │                    │
+                                ▼                    ▼                    ▼
+                     ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+                     │  process_worker  │  │ video_processor  │  │  yolo_detector   │
+                     │  (subprocess)    │  │ (streaming)      │  │ (thread-safe)    │
+                     │  ~187 líneas     │  │                  │  │                  │
+                     └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
+                              │                     │                     │
+                              ▼                     ▼                     ▼
+                     ╔════════════════════════════════════════════════════════╗
+                     ║              PROCESAMIENTO CENTRAL                    ║
+                     ║                                                      ║
+                     ║  1. YOLO Detector   (yolo_detector.py)               ║
+                     ║  2. OpenRouter OCR  (openrouter_ocr.py)              ║
+                     ║  3. Barcode reader  (barcode_service.py)             ║
+                     ╚════════════════════════════════════════════════════════╝
                                                │
                                                ▼
                     ┌─────────────────────────────────────────────────────┐
@@ -594,28 +619,32 @@
   │  ├── database.py          → Engine SQLAlchemy, SessionLocal, get_db(), Base declarativa              │
   │  ├── models.py            → InspectionRecord + ValidationSession (SQLAlchemy models)                │                                                      │
   │  ├── schemas.py           → Pydantic schemas: BoundingBox, DetectionResult, InspectionResult, etc.  │
-  │  ├── process_worker.py    → Worker independiente (subprocess) para procesar video pesado             │
-  │  │                          - NMS, filtros físicos, ventanas temporales, OCR                         │
+  │  ├── process_worker.py    → Worker subprocess (~187 ln): NMS, filtros, ventanas, OCR                │
   │  │                                                                                                   │
-  │  ├── routers/                                                                                        │
-  │  │   └── inspection.py    → TODOS los endpoints API:                                                 │
-  │  │        POST /inspect              → Análisis sincrónico de imagen (auto-procesamiento)           │
-  │  │        POST /inspect-label        → Inspección de etiqueta: barcode + OCR + judge IA           │
-  │  │        POST /process-video        → Inicia procesamiento asíncrono de video                       │
-  │  │        GET  /process/{id}/poll    → Polling de proceso asíncrono                                  │
-  │  │        GET  /results              → Historial paginado desde DB (skip/limit)                      │
-  │  │        GET  /results/{id}         → Detalle de un resultado                                       │
-  │  │        POST /results/clear        → Borra historial                                               │
-  │  │        POST /validate             → Valida coincidencia OCR entre foto de etiqueta y motor       │
-  │  │        GET  /sessions/report      → Reporte tabla desde inspection_records con imágenes          │
-  │  │        POST /session/save         → Guarda sesión validación (label + motor + match)             │
-  │  │        POST /stream/start         → Inicia streaming en vivo                                      │
-  │  │        POST /stream/{id}/stop     → Detiene streaming                                             │
-  │  │        GET  /stream/{id}/latest   → Último resultado del stream                                   │
-  │  │        GET  /streams              → Lista streams activos                                         │
-  │  │        GET  /debug/test-detect    → Debug: test de detección en imágenes de prueba                │
+  │  ├── routers/                        → 6 routers separados (<250 ln c/u)                             │
+  │  │   ├── inspect.py   (216 ln)      → POST /inspect, /inspect-label                                 │
+  │  │   ├── process.py   (49 ln)       → POST /process-video, GET /process/{id}/poll                   │
+  │  │   ├── sessions.py  (117 ln)      → POST /session/save, GET /sessions/report                      │
+  │  │   ├── results.py   (226 ln)      → GET /results, GET /results/{id}, POST /results/clear,         │
+  │  │   │                                  POST /validate, GET /debug/test-detect                      │
+  │  │   ├── streams.py   (40 ln)       → POST /stream/start, POST /stream/{id}/stop,                   │
+  │  │   │                                  GET /stream/{id}/latest, GET /streams                       │
+  │  │   └── label.py     (55 ln)       → POST /label/generate (PDF con Code128)                        │
   │  │                                                                                                   │
-  │  └── services/                                                                                       │
+  │  ├── services/                                                                                       │
+  │  │   ├── router_helpers.py (126 ln) → is_video, build_image_url, get_detections,                     │
+  │  │   │                                  compute_match_info, draw_annotations,                        │
+  │  │   │                                  save_record_to_db, process_window                            │
+  │  │   ├── process_queue.py (149 ln)  → PROCESS_QUEUE, queue worker, subprocess launch,               │
+  │  │   │                                  get_active_process, create_process_info                      │
+  │  │   ├── worker_helpers.py (87 ln)  → log, iou, nms, is_video, inspect_bbox, read_label,            │
+  │  │   │                                  draw_detections, compute_match, match_from_detections,       │
+  │  │   │                                  format_combined_text, save_output                            │
+  │  │   ├── yolo_detector.py           → YOLO thread-safe + detect()                                   │
+  │  │   ├── openrouter_ocr.py          → classify_bbox, read_motor_number, read_label_text,            │
+  │  │   │                                  judge_barcode, extract_text                                 │
+  │  │   ├── barcode_service.py         → leer_barcode (pyzbar + OpenCV)                                │
+  │  │   └── video_processor.py         → Stream worker, start/stop/list streams                        │
   │                                                                                                      │
   │  scripts/                           → Scripts utilitarios (ejecución manual)                         │
   │  ├── __init__.py                    → Package vacío                                                  │
@@ -648,13 +677,24 @@
   │  ├── main.jsx              → Entry point React                                                       │
   │  ├── index.css             → Tailwind directives + scrollbar styling                                 │
   │  ├── config.js             → API_BASE = VITE_API_URL || window.location.origin                       │
-  │  ├── App.jsx               → Componente principal: estado global, polling, orquestación              │
+  │  ├── App.jsx               → Componente principal (~179 ln): orquesta hooks + componentes           │
+  │  ├── hooks/                                                                                          │
+  │  │   ├── useProcess.js     → file upload, polling, results management                               │
+  │  │   ├── useValidation.js  → validation state machine, compare, save, print label                   │
+  │  │   └── useSessions.js    → fetchSessions, refreshing state                                        │
   │  └── components/                                                                                     │
-  │      ├── ControlPanel.jsx  → TopBar: selector archivos, cámara, RESET (sin PROCESAR,               │
-  │      │                          procesamiento automático al seleccionar archivo)                   │
+  │      ├── ControlPanel.jsx  → TopBar: selector archivos, cámara, RESET                               │
   │      ├── ImageViewer.jsx   → Canvas con detecciones dibujadas (bbox + OCR character grid)           │
   │      ├── ValidateDialog.jsx → Diálogo de validación cruzada entre OCR y búsqueda en historial      │
-  │      └── ReportTable.jsx   → Tabla reporte desde DB: fecha, archivo, imagen, texto, match          │
+  │      ├── ReportTable.jsx   → Tabla reporte: fecha, texto, match, RECARGAR, lupa en imágenes        │
+  │      ├── BarcodeLoading.jsx → Spinner "SCANEANDO ETIQUETA..."                                      │
+  │      ├── ValidationPrompt.jsx → Modal cámara/archivo para validación                                │
+  │      ├── ValidationProcessing.jsx → Spinner "VALIDANDO..."                                         │
+  │      ├── ValidationResult.jsx → Modal OK/NG con imágenes, imprimir, reintentar                     │
+  │      ├── PrintConfirm.jsx → Confirmación "¿Imprimir etiqueta?"                                      │
+  │      ├── ComparisonModal.jsx → Split-screen ETIQUETA | MOTOR                                        │
+  │      ├── DesktopLayout.jsx → Layout side-by-side para pantalla grande                              │
+  │      └── MobileLayout.jsx  → Layout tabs para móvil                                                 │
   │                                                                                                      │
   │  dist/                     → Frontend compilado (build Vite)                                         │
   │  android/                  → Proyecto Capacitor Android                                              │
@@ -714,6 +754,10 @@
    -      - Puerto: 5432, usuario: postgres, password: postgres
    -      - Base de datos: motor_inspection (se crea automáticamente al conectar)
    -   2. Ejecutar: .\start.bat
-   -      (arranca PostgreSQL + backend en http://localhost:8005 + frontend en http://localhost:5173)
+   -      - Mata procesos previos en el puerto (netstat + taskkill)
+   -      - Corre limpiar.bat (limpia uploads, outputs, DB)
+   -      - Usa Python del hermes venv explícitamente
+   -      - Arranca backend en http://localhost:8005
+   -      - Arranca frontend (Vite) en http://localhost:5173
    -   3. Alternativa con Docker: docker compose up -d db y luego .\start.bat
 ```

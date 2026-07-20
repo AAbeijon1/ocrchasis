@@ -12,8 +12,21 @@ echo.
 for /f "tokens=1,* delims==" %%a in ('findstr /b "PORT=" .env ^| findstr /v "^#"') do set PORT=%%b
 if "%PORT%"=="" set PORT=8000
 
+REM --- Matar procesos existentes en el puerto ---
+echo [INFO] Limpiando procesos anteriores en puerto %PORT%...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%PORT% "') do (
+    taskkill /F /PID %%a >nul 2>&1
+)
+timeout /t 1 /nobreak >nul
+
+call limpiar.bat
+
+REM --- Usar Python del hermes venv ---
+set HERMES_PYTHON=C:\Users\usuario\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe
+if not exist "%HERMES_PYTHON%" set HERMES_PYTHON=python
+
 echo [BACKEND] Arrancando API en http://localhost:%PORT%
-start /B python backend\app\main.py
+start /B "" "%HERMES_PYTHON%" backend\app\main.py
 
 timeout /t 3 /nobreak >nul
 
@@ -27,6 +40,8 @@ popd
 
 echo.
 echo [INFO] Deteniendo backend...
-powershell -NoProfile -Command "Get-WmiObject Win32_Process -Filter \"Name='python.exe' AND CommandLine like '%%app.main%%'\" | ForEach-Object { $_.Terminate() }" >nul 2>&1
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%PORT% "') do (
+    taskkill /F /PID %%a >nul 2>&1
+)
 echo [INFO] Listo.
 timeout /t 2 /nobreak >nul

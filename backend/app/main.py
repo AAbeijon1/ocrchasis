@@ -19,7 +19,7 @@ if _backend_root not in sys.path:
 
 from app.config import UPLOAD_DIR, OUTPUT_DIR, FRONTEND_DIR, OPENROUTER_API_KEY, PORT
 from app.database import engine, Base
-from app.routers.inspection import router as inspection_router
+from app.routers import inspect, process, sessions, results, streams, label
 from app.services.video_processor import list_streams, stop_stream
 
 logging.basicConfig(
@@ -69,7 +69,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(inspection_router)
+for r in [inspect, process, sessions, results, streams, label]:
+    app.include_router(r.router)
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -117,8 +118,11 @@ def health():
     return {"status": "ok", "service": "motor-inspection-api"}
 
 
-frontend_files = StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False)
-app.mount("/", frontend_files, name="frontend")
+if os.path.isdir(FRONTEND_DIR):
+    frontend_files = StaticFiles(directory=FRONTEND_DIR, html=True)
+    app.mount("/", frontend_files, name="frontend")
+else:
+    log.info("FRONTEND_DIR (%s) no existe — omitiendo static mount (modo desarrollo)", FRONTEND_DIR)
 
 if __name__ == "__main__":
     uvicorn.run("app.main:app", host="0.0.0.0", port=PORT, reload=True)
