@@ -78,6 +78,31 @@ app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 
 
+def _run_migrations(conn):
+    migrations = [
+        "ALTER TABLE inspection_records ADD COLUMN IF NOT EXISTS barcode_text VARCHAR",
+        "ALTER TABLE inspection_records ADD COLUMN IF NOT EXISTS judged_text VARCHAR",
+        "ALTER TABLE inspection_records ADD COLUMN IF NOT EXISTS barcode_validated BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS label_id VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS motor_id VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS label_image_url VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS motor_image_url VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS similarity DOUBLE PRECISION",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS match_result BOOLEAN",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS barcode_text VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS judged_text VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS ocr_text VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS motor_text VARCHAR",
+    ]
+    for stmt in migrations:
+        try:
+            conn.execute(text(stmt))
+            conn.commit()
+            log.info("Migration OK: %s", stmt[:60])
+        except Exception:
+            conn.rollback()
+
+
 @app.on_event("startup")
 def on_startup():
     if not OPENROUTER_API_KEY:
@@ -94,7 +119,8 @@ def on_startup():
         try:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
-            Base.metadata.create_all(bind=engine)
+                Base.metadata.create_all(bind=engine)
+                _run_migrations(conn)
             log.info("Database connected and tables ready")
             break
         except Exception as e:
