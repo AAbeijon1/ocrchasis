@@ -3,20 +3,24 @@ import API_BASE from '../config.js'
 
 export default function ReportTable({ sessions, onRefresh, onSelect, refreshing }) {
   const [searchQuery, setSearchQuery] = useState('')
+  const [matchFilter, setMatchFilter] = useState('all')
   const [detailItem, setDetailItem] = useState(null)
   const [enlargeImage, setEnlargeImage] = useState(null)
 
   const filtered = useMemo(() => {
-    if (!searchQuery.trim()) return sessions
+    let list = sessions
+    if (matchFilter === 'ok') list = list.filter((s) => s.match_result === true)
+    else if (matchFilter === 'ng') list = list.filter((s) => s.match_result === false)
+    if (!searchQuery.trim()) return list
     const q = searchQuery.toLowerCase()
-    return sessions.filter((s) =>
+    return list.filter((s) =>
       (s.source || '').toLowerCase().includes(q) ||
       (s.ocr_text || '').toLowerCase().includes(q) ||
       (s.judged_text || '').toLowerCase().includes(q) ||
       (s.motor_text || '').toLowerCase().includes(q) ||
       (s.barcode_text || '').toLowerCase().includes(q)
     )
-  }, [sessions, searchQuery])
+  }, [sessions, searchQuery, matchFilter])
 
   if (!sessions?.length) {
     return (
@@ -40,6 +44,20 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
         <div className="flex items-center justify-between text-[10px] text-dragon-gray2 uppercase tracking-[0.15em] px-4 pt-3 pb-2 border-b border-dragon-border shrink-0">
           <span>REPORTE ({sessions.length})</span>
           <div className="flex items-center gap-2">
+            <div className="flex gap-1">
+              {['all', 'ok', 'ng'].map((f) => (
+                <button key={f} onClick={() => setMatchFilter(f)}
+                  className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-wider transition-colors ${
+                    matchFilter === f
+                      ? f === 'all' ? 'bg-dragon-blue/20 text-dragon-blue border border-dragon-blue/40'
+                        : f === 'ok' ? 'bg-dragon-green/20 text-dragon-green border border-dragon-green/40'
+                        : 'bg-dragon-red/20 text-dragon-red border border-dragon-red/40'
+                      : 'bg-dragon-input text-dragon-gray3 border border-transparent hover:text-dragon-gray2'
+                  }`}>
+                  {f === 'all' ? 'TODAS' : f.toUpperCase()}
+                </button>
+              ))}
+            </div>
             <div className="relative">
               <input
                 type="text"

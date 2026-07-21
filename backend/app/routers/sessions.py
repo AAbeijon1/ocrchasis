@@ -3,7 +3,7 @@ import json
 import logging
 from difflib import SequenceMatcher
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -34,12 +34,24 @@ def save_session(req: SaveSessionRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/sessions/report", response_model=SessionReportResponse)
-def get_sessions_report(db: Session = Depends(get_db)):
+def get_sessions_report(
+    db: Session = Depends(get_db),
+    match: str = Query("all", regex="^(all|ok|ng)$"),
+):
     try:
+        # Query ValidationSessions for match data
+        all_vs = db.query(ValidationSession).all()
+        vs_by_id = {}
+        for vs in all_vs:
+            if vs.label_id:
+                vs_by_id[vs.label_id] = vs
+            if vs.motor_id:
+                vs_by_id[vs.motor_id] = vs
+
         records = (
             db.query(InspectionRecord)
             .order_by(InspectionRecord.timestamp.desc())
-            .limit(50)
+            .limit(200)
             .all()
         )
         sources = {}
@@ -77,29 +89,42 @@ def get_sessions_report(db: Session = Depends(get_db)):
             motor = pair["motor"]
             label_text = (label or {}).get("ocr_text", "")
             motor_text = (motor or {}).get("motor_text", "")
-            match_result = None
-            if label_text and motor_text:
-                a = label_text.replace(" ", "").replace("\t", "")
-                b = motor_text.replace(" ", "").replace("\t", "")
-                if a and b:
-                    max_len = max(len(a), len(b))
-                    same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
-                    match_result = (same / max_len) >= 0.85
             row_id = (label or motor)["id"]
+            item_id = (label or motor)["id"]
+
+            # Try to get match data from ValidationSession
+            vs = vs_by_id.get(item_id)
+            if vs is not None and vs.match_result is not None:
+                match_result = vs.match_result
+                similarity = vs.similarity
+            else:
+                # Fallback: compute from OCR text
+                match_result = None
+                similarity = None
+                if label_text and motor_text:
+                    a = label_text.replace(" ", "").replace("\t", "")
+                    b = motor_text.replace(" ", "").replace("\t", "")
+                    if a and b:
+                        max_len = max(len(a), len(b))
+                        same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
+                        similarity = same / max_len
+                        match_result = similarity >= 0.85
+                if match_result is None:
+                    match_result = (motor or {}).get("match_result")
+
             items.append(SessionReportItem(
                 id=row_id, timestamp=(label or motor)["timestamp"], source=src,
                 barcode_text=(label or {}).get("barcode_text"),
                 judged_text=(label or {}).get("judged_text"),
                 ocr_text=label_text, motor_text=motor_text,
-                match_result=match_result if match_result is not None else (motor or {}).get("match_result"),
+                match_result=match_result, similarity=similarity,
                 label_image_url=(label or {}).get("image_url"),
                 motor_image_url=(motor or {}).get("image_url"),
             ))
         try:
-            sessions_db = db.query(ValidationSession).all()
             link_label_to_motor = {}
             link_motor_to_label = {}
-            for vs in sessions_db:
+            for vs in all_vs:
                 if vs.label_id and vs.motor_image_url:
                     link_label_to_motor[vs.label_id] = vs.motor_image_url
                 if vs.motor_id and vs.label_image_url:
@@ -111,6 +136,13 @@ def get_sessions_report(db: Session = Depends(get_db)):
                     item.matched_label_image_url = link_motor_to_label[item.id]
         except Exception as link_e:
             log.warning(f"Casamiento lookup failed: {link_e}")
+
+        # Filter by match status
+        if match == "ok":
+            items = [it for it in items if it.match_result is True]
+        elif match == "ng":
+            items = [it for it in items if it.match_result is False]
+
         return SessionReportResponse(success=True, sessions=items)
     except Exception as e:
         log.warning(f"Sessions report query failed: {e}")
