@@ -143,7 +143,7 @@ export default function App() {
           barcodeText={val.barcodeText} etiquetaText={val.etiquetaText}
           barcodeValidated={val.barcodeValidated}
           onImage={val.handleValidationImage}
-          onClose={() => val.setValidationStep(null)}
+          onClose={val.reset}
         />
       )}
       <ValidationProcessing show={val.validationStep === 'processing'} />
@@ -155,7 +155,7 @@ export default function App() {
           onShowComparison={() => val.setShowComparison(true)}
           onPrint={() => val.setShowPrintConfirm(true)}
           onRetry={() => { val.setValidationStep('prompt'); val.setValidationResult(null); val.setValidationError(null) }}
-          onClose={() => { val.setValidationStep(null); val.setValidationResult(null); val.setValidationError(null) }}
+          onClose={val.reset}
         />
       )}
 
