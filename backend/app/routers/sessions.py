@@ -74,7 +74,12 @@ def get_sessions_report(
                 "match_result": r.match_status,
                 "image_url": build_image_url(r.image_path),
             }
-            if is_label:
+            if is_label and is_motor:
+                if sources[src]["label"] is None or r.barcode_text:
+                    sources[src]["label"] = entry
+                if sources[src]["motor"] is None:
+                    sources[src]["motor"] = entry
+            elif is_label:
                 if sources[src]["label"] is None or r.barcode_text:
                     sources[src]["label"] = entry
             elif is_motor:
@@ -90,27 +95,36 @@ def get_sessions_report(
             label_text = (label or {}).get("ocr_text", "")
             motor_text = (motor or {}).get("motor_text", "")
             row_id = (label or motor)["id"]
-            item_id = (label or motor)["id"]
 
-            # Try to get match data from ValidationSession
-            vs = vs_by_id.get(item_id)
-            if vs is not None and vs.match_result is not None:
-                match_result = vs.match_result
-                similarity = vs.similarity
-            else:
-                # Fallback: compute from OCR text
-                match_result = None
-                similarity = None
-                if label_text and motor_text:
-                    a = label_text.replace(" ", "").replace("\t", "")
-                    b = motor_text.replace(" ", "").replace("\t", "")
-                    if a and b:
-                        max_len = max(len(a), len(b))
-                        same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
-                        similarity = same / max_len
-                        match_result = similarity >= 0.85
-                if match_result is None:
-                    match_result = (motor or {}).get("match_result")
+            match_result = None
+            similarity = None
+
+            # 1. Try ValidationSession by either label_id or motor_id
+            for item_id in [(label or {}).get("id"), (motor or {}).get("id")]:
+                if not item_id:
+                    continue
+                vs = vs_by_id.get(item_id)
+                if vs is not None and vs.match_result is not None:
+                    match_result = vs.match_result
+                    similarity = vs.similarity
+                    break
+
+            # 2. Fallback: compute from OCR text (works when label+motor records are paired)
+            if match_result is None and label_text and motor_text:
+                a = label_text.replace(" ", "").replace("\t", "")
+                b = motor_text.replace(" ", "").replace("\t", "")
+                if a and b:
+                    max_len = max(len(a), len(b))
+                    same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
+                    similarity = same / max_len
+                    match_result = similarity >= 0.85
+
+            # 3. Fallback: use InspectionRecord.match_status from either entry
+            if match_result is None:
+                for entry in [label, motor]:
+                    if entry and entry.get("match_result") is not None:
+                        match_result = entry["match_result"]
+                        break
 
             items.append(SessionReportItem(
                 id=row_id, timestamp=(label or motor)["timestamp"], source=src,
