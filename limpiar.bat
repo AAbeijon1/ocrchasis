@@ -68,25 +68,3 @@ echo.
 echo ========================================
 echo  Limpieza de archivos completada
 echo ========================================
-
-:: ========== BASE DE DATOS ==========
-echo.
-echo ========================================
-echo  Limpiando base de datos PostgreSQL
-echo ========================================
-set "PG_BIN=%USERPROFILE%\srv\pgsql\pgsql\bin"
-"%PG_BIN%\pg_isready.exe" -q 2>nul
-if %errorlevel% neq 0 (
-    echo [WARN] PostgreSQL no esta corriendo - se omite limpieza de DB
-    echo Para limpiar la DB, ejecuta start_pg.bat primero y luego este script
-) else (
-    set "PGPASSWORD=postgres"
-    "%PG_BIN%\psql.exe" -U postgres -d motor_inspection -c "TRUNCATE TABLE inspection_records;" 2>nul
-    if %errorlevel% equ 0 ( echo [OK] Tabla inspection_records ) else ( echo [WARN] Error en inspection_records - tal vez no existe )
-    "%PG_BIN%\psql.exe" -U postgres -d motor_inspection -c "TRUNCATE TABLE validation_sessions;" 2>nul
-    if %errorlevel% equ 0 ( echo [OK] Tabla validation_sessions ) else ( echo [WARN] Error en validation_sessions - tal vez no existe )
-)
-echo.
-echo ========================================
-echo  Limpieza completada
-echo ========================================
