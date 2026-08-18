@@ -1,4 +1,4 @@
-export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress }) {
+export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress, onOpenCamera }) {
   const fileCount = files.length
   const hasFiles = fileCount > 0
   const label = !hasFiles ? 'SELECCIONAR' : `${fileCount} archivo${fileCount !== 1 ? 's' : ''}`
@@ -26,15 +26,21 @@ export default function TopBar({ files, processing, showHistory, onSelect, onRes
         &#128206;
       </label>
 
-      <input type="file" accept="image/*" capture="environment" onChange={onSelect} className="hidden" id="camera-input" disabled={processing} />
-      <label htmlFor="camera-input" className={`max-sm:hidden ${btnBase} ${processing ? btnDisabled : 'bg-dragon-border text-dragon-green border border-dragon-green/40 hover:bg-dragon-border2 hover:border-dragon-green/60 active:bg-dragon-border2'}`}>
+      <button
+        onClick={onOpenCamera}
+        disabled={processing}
+        className={`max-sm:hidden ${btnBase} ${processing ? btnDisabled : 'bg-dragon-border text-dragon-green border border-dragon-green/40 hover:bg-dragon-border2 hover:border-dragon-green/60 active:bg-dragon-border2'}`}
+      >
         <span className="mr-1.5">&#128247;</span> CAMARA
-      </label>
+      </button>
 
-      <input type="file" accept="image/*" capture="environment" onChange={onSelect} className="hidden" id="camera-input-mob" disabled={processing} />
-      <label htmlFor="camera-input-mob" className={`sm:hidden h-9 w-9 flex items-center justify-center rounded-md font-bold text-sm cursor-pointer select-none ${processing ? btnDisabled : 'bg-dragon-border text-dragon-green border border-dragon-green/40 active:bg-dragon-border2'}`}>
+      <button
+        onClick={onOpenCamera}
+        disabled={processing}
+        className={`sm:hidden h-9 w-9 flex items-center justify-center rounded-md font-bold text-sm ${processing ? btnDisabled : 'bg-dragon-border text-dragon-green border border-dragon-green/40 active:bg-dragon-border2'}`}
+      >
         &#128247;
-      </label>
+      </button>
 
       <button
         onClick={onReset}

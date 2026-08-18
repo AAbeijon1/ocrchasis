@@ -5,12 +5,12 @@ import TopBar from './components/ControlPanel.jsx'
 import ValidateDialog from './components/ValidateDialog.jsx'
 import DesktopLayout from './components/DesktopLayout.jsx'
 import MobileLayout from './components/MobileLayout.jsx'
-import BarcodeLoading from './components/BarcodeLoading.jsx'
 import ValidationPrompt from './components/ValidationPrompt.jsx'
 import ValidationProcessing from './components/ValidationProcessing.jsx'
 import ValidationResult from './components/ValidationResult.jsx'
 import PrintConfirm from './components/PrintConfirm.jsx'
 import ComparisonModal from './components/ComparisonModal.jsx'
+import CameraPreview from './components/CameraPreview.jsx'
 import useProcess from './hooks/useProcess.js'
 import useValidation from './hooks/useValidation.js'
 import useSessions from './hooks/useSessions.js'
@@ -31,6 +31,7 @@ export default function App() {
   const [validateLoading, setValidateLoading] = useState(false)
   const [validateResults, setValidateResults] = useState(null)
   const [error, setError] = useState(null)
+  const [showCamera, setShowCamera] = useState(false)
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768)
@@ -79,6 +80,16 @@ export default function App() {
     setValidateResults(null)
   }, [proc, val])
 
+  const handleCameraCapture = useCallback((motorFile, labelFile) => {
+    setShowCamera(false)
+    setError(null)
+    setValidateDialog(null)
+    setValidateResults(null)
+    proc.reset()
+    val.reset()
+    val.handleCameraPair(motorFile, labelFile)
+  }, [proc, val])
+
   const handleHistorySelect = useCallback((item) => {
     val.reset()
     val.inspectedRef && (val.inspectedRef.current = null)
@@ -99,6 +110,7 @@ export default function App() {
         onSelect={handleSelect} onReset={handleReset}
         onToggleHistory={() => setShowHistory((s) => !s)}
         progress={proc.progress}
+        onOpenCamera={() => setShowCamera(true)}
       />
 
       {error && (
@@ -136,12 +148,9 @@ export default function App() {
         />
       )}
 
-      <BarcodeLoading show={val.barcodeLoading && !val.validationStep} />
       {val.validationStep === 'prompt' && (
         <ValidationPrompt
-          isReverse={val.isReverse} motorFirstText={val.motorFirstText}
-          barcodeText={val.barcodeText} etiquetaText={val.etiquetaText}
-          barcodeValidated={val.barcodeValidated}
+          motorFirstText={val.motorFirstText}
           onImage={val.handleValidationImage}
           onClose={val.reset}
         />
@@ -172,6 +181,13 @@ export default function App() {
         <ComparisonModal
           labelImageUrl={val.labelImageUrl} motorImageUrl={val.motorImageUrl}
           onClose={() => val.setShowComparison(false)}
+        />
+      )}
+
+      {showCamera && (
+        <CameraPreview
+          onCapture={handleCameraCapture}
+          onClose={() => setShowCamera(false)}
         />
       )}
     </div>

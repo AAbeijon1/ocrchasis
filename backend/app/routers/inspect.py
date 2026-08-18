@@ -20,7 +20,7 @@ from app.schemas import (
 )
 from app.config import UPLOAD_DIR, OUTPUT_DIR, DETECTION_CONFIDENCE, OCR_MIN_CONFIDENCE
 from app.services.yolo_detector import detect
-from app.services.barcode_service import leer_barcode
+from app.services.barcode_service import leer_barcode, leer_barcode_roi
 from app.services.openrouter_ocr import judge_barcode
 from app.services.router_helpers import is_video, draw_annotations
 
@@ -147,16 +147,21 @@ async def inspect_label(file: UploadFile = File(...), db: Session = Depends(get_
     frame = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
     if frame is None:
         raise HTTPException(400, "Invalid image file")
-    barcode_text = leer_barcode(frame)
-    log.info(f"inspect_label: barcode='{barcode_text}'")
     bboxes = detect(frame, class_conf={"netiqueta": 0.20})
     netiqueta_dets = [b for b in bboxes if b.label == "netiqueta"]
     log.info(f"inspect_label: netiqueta={len(netiqueta_dets)}")
-    ocr_text = ""
     label_bbox = None
     if netiqueta_dets:
-        best_net = max(netiqueta_dets, key=lambda b: b.confidence)
-        label_bbox = best_net.model_dump()
+        label_bbox = max(netiqueta_dets, key=lambda b: b.confidence).model_dump()
+
+    barcode_text = None
+    if label_bbox:
+        barcode_text = leer_barcode_roi(frame, label_bbox)
+    if not barcode_text:
+        barcode_text = leer_barcode(frame, timeout=1.0)
+    log.info(f"inspect_label: barcode='{barcode_text}'")
+    ocr_text = ""
+    if label_bbox:
         from app.services.openrouter_ocr import read_label_text
         ocr_text = read_label_text(frame, label_bbox)
         log.info(f"inspect_label: ocr='{ocr_text}'")

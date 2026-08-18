@@ -111,13 +111,15 @@ def get_sessions_report(
 
             # 2. Fallback: compute from OCR text (works when label+motor records are paired)
             if match_result is None and label_text and motor_text:
-                a = label_text.replace(" ", "").replace("\t", "")
+                label_number = (label or {}).get("barcode_text") or label_text
+                a = label_number.replace(" ", "").replace("\t", "")
                 b = motor_text.replace(" ", "").replace("\t", "")
                 if a and b:
                     max_len = max(len(a), len(b))
-                    same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
+                    min_len = min(len(a), len(b))
+                    same = sum(1 for i in range(min_len) if a[i] == b[i])
                     similarity = same / max_len
-                    match_result = similarity >= 0.85
+                    match_result = similarity >= 0.85 and (min_len / max_len) >= 0.85
 
             # 3. Fallback: use InspectionRecord.match_status from either entry
             if match_result is None:

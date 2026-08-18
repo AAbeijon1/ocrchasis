@@ -2,6 +2,7 @@
 .env
 .env.local
 *.key
+frontend/certs/
 
 # Python
 __pycache__/
@@ -28,6 +29,10 @@ backend/outputs/
 data/uploads/
 data/outputs/
 outputs_test/
+
+# Datos de runtime en raíz (modo local)
+uploads/
+outputs/
 
 # Logs
 *.log

@@ -6,8 +6,6 @@ export default function useValidation({ results, currentFrame, done, processing,
   const [validationStep, setValidationStep] = useState(null)
   const [etiquetaText, setEtiquetaText] = useState('')
   const [barcodeText, setBarcodeText] = useState('')
-  const [barcodeValidated, setBarcodeValidated] = useState(false)
-  const [barcodeLoading, setBarcodeLoading] = useState(false)
   const [validationResult, setValidationResult] = useState(null)
   const [validationError, setValidationError] = useState(null)
   const [labelRecordId, setLabelRecordId] = useState(null)
@@ -17,7 +15,6 @@ export default function useValidation({ results, currentFrame, done, processing,
   const [showComparison, setShowComparison] = useState(false)
   const [showPrintConfirm, setShowPrintConfirm] = useState(false)
   const [printLoading, setPrintLoading] = useState(false)
-  const [isReverse, setIsReverse] = useState(false)
   const [motorFirstText, setMotorFirstText] = useState('')
   const [motorFirstRecordId, setMotorFirstRecordId] = useState(null)
   const [motorFirstImageUrl, setMotorFirstImageUrl] = useState(null)
@@ -33,42 +30,10 @@ export default function useValidation({ results, currentFrame, done, processing,
     const nmotor = frame.detections.find((d) => d.class_name === 'nmotor' && d.ocr_text)
     const net = frame.detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
     if (net && !nmotor) {
-      setEtiquetaText(net.ocr_text)
-      setIsReverse(false)
       inspectedRef.current = resultId
-      const srcName = results[0].source || ''
-      const file = files.find((f) => f.name === srcName) || files[0]
-      if (file && !barcodeLoading) {
-        setBarcodeLoading(true)
-        const form = new FormData()
-        form.append('file', file)
-        axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
-          .then((resp) => {
-            if (resp.data.success && resp.data.data) {
-              setBarcodeText(resp.data.data.judged_text || resp.data.data.barcode_text || net.ocr_text)
-              setBarcodeValidated(resp.data.data.barcode_validated)
-              setLabelRecordId(resp.data.data.id)
-              setLabelImageUrl(resp.data.data.image_url)
-            } else {
-              setBarcodeText(net.ocr_text)
-              setBarcodeValidated(false)
-              setLabelRecordId(null)
-            }
-            setValidationStep('prompt')
-          })
-          .catch(() => {
-            setBarcodeText(net.ocr_text)
-            setBarcodeValidated(false)
-            setValidationStep('prompt')
-          })
-          .finally(() => setBarcodeLoading(false))
-      } else {
-        setBarcodeText(net.ocr_text)
-        setBarcodeValidated(false)
-        setValidationStep('prompt')
-      }
+      setValidationError('Se detectó solo la etiqueta. La captura debe comenzar por el MOTOR.')
+      setValidationStep('result')
     } else if (nmotor && !net) {
-      setIsReverse(true)
       setMotorFirstText(nmotor.ocr_text)
       setMotorFirstRecordId(resultId)
       setMotorImageUrl(frame.image_url)
@@ -96,79 +61,86 @@ export default function useValidation({ results, currentFrame, done, processing,
     try {
       const form = new FormData()
       form.append('file', file)
-      if (isReverse) {
-        const res = await axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
-        if (res.data.success && res.data.data) {
-          const labelText = res.data.data.ocr_text || res.data.data.judged_text || ''
-          const barcodeTextVal = res.data.data.barcode_text || ''
-          let match = null
-          let similarity = 0
-          if (labelText && motorFirstText) {
-            const a = labelText.replace(/\s/g, '')
-            const b = motorFirstText.replace(/\s/g, '')
-            const maxLen = Math.max(a.length, b.length)
-            if (maxLen > 0) {
-              const same = [...a].filter((c, i) => c === b[i]).length
-              similarity = same / maxLen
-              match = similarity >= 0.85
-            }
-          }
-          setLabelRecordId(res.data.data.id)
-          setLabelImageUrl(res.data.data.image_url)
-          setBarcodeText(barcodeTextVal)
-          setEtiquetaText(labelText)
-          setValidationResult({ match, similarity, motorText: motorFirstText, etiquetaText: labelText })
-          if (motorFirstRecordId) {
-            axios.post(`${API_BASE}/api/v1/session/save`, {
-              label_id: res.data.data.id, motor_id: motorFirstRecordId,
-              source: res.data.data.source || '', barcode_text: barcodeTextVal,
-              judged_text: res.data.data.judged_text || labelText, ocr_text: labelText,
-              motor_text: motorFirstText, match_result: match, similarity,
-              label_image_url: res.data.data.image_url, motor_image_url: motorFirstImageUrl,
-            }, { timeout: 10000 }).finally(() => fetchSessions())
-          }
-        } else {
-          setValidationError(res.data.error || 'Error al procesar la imagen')
+      const res = await axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
+      if (res.data.success && res.data.data) {
+        const labelText = res.data.data.judged_text || res.data.data.ocr_text || ''
+        const barcodeTextVal = res.data.data.barcode_text || ''
+        const labelNumber = barcodeTextVal || labelText
+        const { match, similarity } = _computeMatch(labelNumber, motorFirstText)
+        setLabelRecordId(res.data.data.id)
+        setLabelImageUrl(res.data.data.image_url)
+        setBarcodeText(barcodeTextVal)
+        setEtiquetaText(labelText)
+        setValidationResult({ match, similarity, motorText: motorFirstText, etiquetaText: labelText })
+        if (motorFirstRecordId) {
+          axios.post(`${API_BASE}/api/v1/session/save`, {
+            label_id: res.data.data.id, motor_id: motorFirstRecordId,
+            source: res.data.data.source || '', barcode_text: barcodeTextVal,
+            judged_text: res.data.data.judged_text || labelText, ocr_text: labelText,
+            motor_text: motorFirstText, match_result: match, similarity,
+            label_image_url: res.data.data.image_url, motor_image_url: motorFirstImageUrl,
+          }, { timeout: 10000 }).finally(() => fetchSessions())
         }
       } else {
-        const res = await axios.post(`${API_BASE}/api/v1/inspect`, form, { timeout: 60000 })
-        if (res.data.success && res.data.data) {
-          const motorDet = res.data.data.detections?.find((d) => d.class_name === 'nmotor')
-          const motorText = motorDet?.ocr_text || ''
-          let match = null
-          let similarity = 0
-          const sourceText = barcodeText || etiquetaText
-          if (motorText && sourceText) {
-            const a = motorText.replace(/\s/g, '')
-            const b = sourceText.replace(/\s/g, '')
-            const maxLen = Math.max(a.length, b.length)
-            if (maxLen > 0) {
-              const same = [...a].filter((c, i) => c === b[i]).length
-              similarity = same / maxLen
-              match = similarity >= 0.85
-            }
-          }
-          setValidationResult({ match, similarity, motorText, etiquetaText: sourceText })
-          setMotorRecordId(res.data.data.id)
-          setMotorImageUrl(res.data.data.image_url)
-          if (labelRecordId) {
-            axios.post(`${API_BASE}/api/v1/session/save`, {
-              label_id: labelRecordId, motor_id: res.data.data.id,
-              source: res.data.data.source || '', barcode_text: barcodeText,
-              judged_text: barcodeText, ocr_text: sourceText, motor_text: motorText,
-              match_result: match, similarity,
-              label_image_url: labelImageUrl, motor_image_url: res.data.data.image_url,
-            }, { timeout: 10000 }).finally(() => fetchSessions())
-          }
-        } else {
-          setValidationError(res.data.error || 'Error al procesar la imagen')
-        }
+        setValidationError(res.data.error || 'Error al procesar la imagen')
       }
     } catch (err) {
       setValidationError(err.response?.data?.detail || err.message || 'Error de conexión')
     }
     setValidationStep('result')
-  }, [etiquetaText, barcodeText, labelImageUrl, isReverse, motorFirstText, motorFirstRecordId, motorFirstImageUrl])
+  }, [motorFirstText, motorFirstRecordId, motorFirstImageUrl])
+
+  const handleCameraPair = useCallback(async (motorFile, labelFile) => {
+    setValidationStep('processing')
+    setValidationError(null)
+    setValidationResult(null)
+    try {
+      const motForm = new FormData()
+      motForm.append('file', motorFile)
+      const motRes = await axios.post(`${API_BASE}/api/v1/inspect`, motForm, { timeout: 60000 })
+      if (!motRes.data.success || !motRes.data.data) {
+        throw new Error('No se pudo procesar la imagen del motor')
+      }
+      const motorDet = motRes.data.data.detections?.find((d) => d.class_name === 'nmotor')
+      const motorText = motorDet?.ocr_text || ''
+      if (!motorText) {
+        throw new Error('No se pudo leer el numero de motor')
+      }
+      const motorId = motRes.data.data.id
+      const motorImg = motRes.data.data.image_url
+
+      const labForm = new FormData()
+      labForm.append('file', labelFile)
+      const labRes = await axios.post(`${API_BASE}/api/v1/inspect-label`, labForm, { timeout: 30000 })
+      if (!labRes.data.success || !labRes.data.data) {
+        throw new Error('No se pudo procesar la imagen de la etiqueta')
+      }
+      const labelText = labRes.data.data.judged_text || labRes.data.data.ocr_text || ''
+      const barcodeTextVal = labRes.data.data.barcode_text || ''
+      const labelNumber = barcodeTextVal || labelText
+      const { match, similarity } = _computeMatch(labelNumber, motorText)
+
+      setLabelRecordId(labRes.data.data.id)
+      setLabelImageUrl(labRes.data.data.image_url)
+      setBarcodeText(barcodeTextVal)
+      setEtiquetaText(labelText)
+      setMotorRecordId(motorId)
+      setMotorImageUrl(motorImg)
+      setMotorFirstText(motorText)
+      setValidationResult({ match, similarity, motorText, etiquetaText: labelText })
+
+      axios.post(`${API_BASE}/api/v1/session/save`, {
+        label_id: labRes.data.data.id, motor_id: motorId,
+        source: labRes.data.data.source || '', barcode_text: barcodeTextVal,
+        judged_text: labRes.data.data.judged_text || labelText, ocr_text: labelText,
+        motor_text: motorText, match_result: match, similarity,
+        label_image_url: labRes.data.data.image_url, motor_image_url: motorImg,
+      }, { timeout: 10000 }).finally(() => fetchSessions())
+    } catch (err) {
+      setValidationError(err.response?.data?.detail || err.message || 'Error de conexión')
+    }
+    setValidationStep('result')
+  }, [fetchSessions])
 
   const handlePrintLabel = useCallback(async () => {
     setPrintLoading(true)
@@ -197,8 +169,6 @@ export default function useValidation({ results, currentFrame, done, processing,
     setValidationStep(null)
     setEtiquetaText('')
     setBarcodeText('')
-    setBarcodeValidated(false)
-    setBarcodeLoading(false)
     setValidationResult(null)
     setValidationError(null)
     setLabelRecordId(null)
@@ -208,7 +178,6 @@ export default function useValidation({ results, currentFrame, done, processing,
     setShowComparison(false)
     setShowPrintConfirm(false)
     setPrintLoading(false)
-    setIsReverse(false)
     setMotorFirstText('')
     setMotorFirstRecordId(null)
     setMotorFirstImageUrl(null)
@@ -217,11 +186,29 @@ export default function useValidation({ results, currentFrame, done, processing,
 
   return {
     validationStep, setValidationStep, etiquetaText, barcodeText, setBarcodeText,
-    barcodeValidated, barcodeLoading, validationResult, setValidationResult,
+    validationResult, setValidationResult,
     validationError, setValidationError, labelRecordId, motorRecordId,
     labelImageUrl, motorImageUrl, showComparison, setShowComparison,
-    showPrintConfirm, setShowPrintConfirm, printLoading, isReverse,
+    showPrintConfirm, setShowPrintConfirm, printLoading,
     motorFirstText, motorFirstRecordId, motorFirstImageUrl,
-    handleValidationImage, handlePrintLabel, getValidateInfo, reset,
+    handleValidationImage, handleCameraPair, handlePrintLabel, getValidateInfo, reset,
   }
+}
+
+function _normalizeNumber(t) {
+  return String(t || '').replace(/\s+/g, '').toUpperCase()
+}
+
+function _computeMatch(etiquetaNumber, motorNumber) {
+  const a = _normalizeNumber(etiquetaNumber)
+  const b = _normalizeNumber(motorNumber)
+  if (!a || !b) return { match: null, similarity: 0 }
+  const maxLen = Math.max(a.length, b.length)
+  if (maxLen === 0) return { match: null, similarity: 0 }
+  const minLen = Math.min(a.length, b.length)
+  const same = [...a].filter((c, i) => c === b[i]).length
+  const similarity = same / maxLen
+  const lengthRatio = minLen / maxLen
+  const match = lengthRatio >= 0.85 && similarity >= 0.85
+  return { match, similarity }
 }
