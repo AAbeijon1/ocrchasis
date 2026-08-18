@@ -3,7 +3,7 @@
   "appName": "MotorInspection",
   "webDir": "dist",
   "server": {
-    "cleartext": false,
+    "cleartext": true,
     "hostname": "motor-inspection.local"
   }
 }

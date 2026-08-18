@@ -21,12 +21,15 @@ export default function CameraPreview({ onCapture, onClose }) {
   const sendDimsRef = useRef({ w: 640, h: 480 })
   const stepRef = useRef('motor')
   const motorFileRef = useRef(null)
+  const fileInputRef = useRef(null)
+  const pickedRef = useRef(null)
 
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
   const [capturing, setCapturing] = useState(false)
   const [wsState, setWsState] = useState('connecting')
   const [step, setStep] = useState('motor')
+  const [fileMode, setFileMode] = useState(false)
   const [detInfo, setDetInfo] = useState({ hasDet: false, bestConf: 0, latency: 0 })
 
   const changeStep = useCallback((next) => {
@@ -63,28 +66,27 @@ export default function CameraPreview({ onCapture, onClose }) {
     }
   }, [])
 
-  const captureAndSend = useCallback(() => {
-    const video = videoRef.current
+  const sendFrame = useCallback((source) => {
     const ws = wsRef.current
     const src = dispSrcRef.current
     const work = workCanvasRef.current
-    if (!video || !ws || !src || !work || ws.readyState !== WebSocket.OPEN || video.readyState < 2) return
+    if (!ws || !src || !work || ws.readyState !== WebSocket.OPEN) return
 
-    const vw = video.videoWidth
-    const vh = video.videoHeight
+    const vw = source.videoWidth || source.naturalWidth || source.width
+    const vh = source.videoHeight || source.naturalHeight || source.height
     if (!vw || !vh) return
 
     // Frame de visualización (resolución completa) — el MISMO que se analiza
     src.width = vw
     src.height = vh
-    src.getContext('2d').drawImage(video, 0, 0, vw, vh)
+    src.getContext('2d').drawImage(source, 0, 0, vw, vh)
 
     // Copia a 640px para detección
     const w = SEND_MAX_W
     const h = Math.round((vh / vw) * w)
     work.width = w
     work.height = h
-    work.getContext('2d').drawImage(video, 0, 0, w, h)
+    work.getContext('2d').drawImage(source, 0, 0, w, h)
     sendDimsRef.current = { w, h }
 
     work.toBlob((blob) => {
@@ -98,6 +100,62 @@ export default function CameraPreview({ onCapture, onClose }) {
       reader.readAsDataURL(blob)
     }, 'image/jpeg', 0.7)
   }, [])
+
+  const captureAndSend = useCallback(() => {
+    if (pickedRef.current || !videoRef.current) return
+    sendFrame(videoRef.current)
+  }, [sendFrame])
+
+  const startCamera = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setError('Sin cámara disponible (requiere HTTPS o localhost). Usá SELECCIONAR IMAGEN.')
+        return
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream
+        await videoRef.current.play().catch(() => {})
+      }
+      setReady(true)
+      setError(null)
+    } catch (e) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setError('Sin cámara disponible (requiere HTTPS o localhost). Usá SELECCIONAR IMAGEN.')
+      } else if (e && e.name === 'NotAllowedError') {
+        setError('Permiso de cámara denegado')
+      } else {
+        setError((e && e.message) || 'No se pudo acceder a la cámara')
+      }
+    }
+  }, [])
+
+  const goToCamera = useCallback(() => {
+    pickedRef.current = null
+    setFileMode(false)
+    if (!ready) startCamera()
+  }, [ready, startCamera])
+
+  const handleFilePicked = useCallback((e) => {
+    const file = e.target.files && e.target.files[0]
+    e.target.value = ''
+    if (!file) return
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      pickedRef.current = img
+      setFileMode(true)
+      setError(null)
+      sendFrame(img)
+      URL.revokeObjectURL(url)
+    }
+    img.onerror = () => URL.revokeObjectURL(url)
+    img.src = url
+  }, [sendFrame])
 
   const drawLoop = useCallback(() => {
     const canvas = displayCanvasRef.current
@@ -138,47 +196,26 @@ export default function CameraPreview({ onCapture, onClose }) {
   }, [])
 
   useEffect(() => {
-    let cancelled = false
-
-    async function start() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        })
-        if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return }
-        streamRef.current = stream
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-          await videoRef.current.play().catch(() => {})
-        }
-        setReady(true)
-      } catch (e) {
-        setError(e?.name === 'NotAllowedError' ? 'Permiso de cámara denegado' : (e?.message || 'No se pudo acceder a la cámara'))
-      }
-    }
-
     connectWs()
-
-    start()
+    startCamera()
 
     return () => {
-      cancelled = true
       cancelAnimationFrame(rafRef.current)
       if (wsRef.current) wsRef.current.close()
       if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop())
     }
-  }, [connectWs])
+  }, [connectWs, startCamera])
 
   useEffect(() => {
-    if (!ready) return
     rafRef.current = requestAnimationFrame(drawLoop)
-    const timer = setInterval(() => captureAndSend(), DETECT_INTERVAL_MS)
+    const timer = setInterval(() => {
+      if (!pickedRef.current) captureAndSend()
+    }, DETECT_INTERVAL_MS)
     return () => {
       cancelAnimationFrame(rafRef.current)
       clearInterval(timer)
     }
-  }, [ready, drawLoop, captureAndSend])
+  }, [drawLoop, captureAndSend])
 
   const handleCapture = useCallback(() => {
     const work = workCanvasRef.current
@@ -211,7 +248,7 @@ export default function CameraPreview({ onCapture, onClose }) {
 
   const isMotor = step === 'motor'
   const okConf = detInfo.hasDet && detInfo.bestConf >= SHOOT_CONF
-  const canShoot = ready && !capturing && wsState === 'open' && detInfo.hasDet
+  const canShoot = !capturing && (fileMode || (ready && wsState === 'open' && detInfo.hasDet))
   const hintText = isMotor ? 'ENCUADRE EL MOTOR DENTRO DE LA ZONA' : 'ENCUADRE LA ETIQUETA DENTRO DE LA ZONA'
   const searchText = isMotor ? 'BUSCANDO NMOTOR...' : 'BUSCANDO ETIQUETA...'
   const foundText = isMotor
@@ -241,7 +278,7 @@ export default function CameraPreview({ onCapture, onClose }) {
       <div className="flex-1 relative min-h-0">
         <video ref={videoRef} autoPlay muted playsInline className="hidden" />
         <canvas ref={displayCanvasRef} className="w-full h-full" />
-        {ready && wsState === 'open' && (
+        {(ready || fileMode) && wsState === 'open' && (
           <div className="absolute bottom-16 right-4 flex flex-col items-center gap-1 pointer-events-none">
             <ConfidenceGauge conf={detInfo.bestConf} />
             <div className="px-2 py-0.5 rounded bg-black/60 border border-dragon-border text-[9px] tracking-widest text-dragon-gray2">
@@ -252,7 +289,7 @@ export default function CameraPreview({ onCapture, onClose }) {
             </div>
           </div>
         )}
-        {!ready && !error && (
+        {!ready && !error && !fileMode && (
           <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
             INICIANDO CAMARA...
           </div>
@@ -260,19 +297,28 @@ export default function CameraPreview({ onCapture, onClose }) {
         {error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
             <div className="text-dragon-red text-sm tracking-widest">{error}</div>
+            <button
+              onClick={() => fileInputRef.current && fileInputRef.current.click()}
+              className="h-9 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25"
+            >
+              SELECCIONAR IMAGEN
+            </button>
+            <button onClick={startCamera} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+              REINTENTAR CAMARA
+            </button>
             <button onClick={onClose} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2">
               CERRAR
             </button>
           </div>
         )}
-        {ready && wsState === 'open' && !detInfo.hasDet && (
+        {(ready || fileMode) && wsState === 'open' && !detInfo.hasDet && (
           <div className="absolute bottom-16 inset-x-0 flex justify-center pointer-events-none">
             <div className="px-4 py-1.5 rounded bg-black/60 text-dragon-gray2 text-[11px] tracking-widest border border-dragon-border">
               {hintText}
             </div>
           </div>
         )}
-        {ready && detInfo.hasDet && (
+        {(ready || fileMode) && detInfo.hasDet && (
           <div className="absolute top-4 inset-x-0 flex justify-center pointer-events-none">
             <div className={`px-4 py-1.5 rounded text-[11px] font-bold tracking-widest border ${isMotor ? 'text-dragon-green border-dragon-green/60' : 'text-dragon-yellow border-dragon-yellow/60'} bg-black/60`}>
               {isMotor ? 'MOTOR DETECTADO - FOTOS' : 'ETIQUETA DETECTADA - FOTOS'}
@@ -290,6 +336,20 @@ export default function CameraPreview({ onCapture, onClose }) {
             &#8630; RETOMAR MOTOR
           </button>
         )}
+        {fileMode && (
+          <button
+            onClick={goToCamera}
+            className="h-9 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2 select-none"
+          >
+            &#128247; CAMARA
+          </button>
+        )}
+        <button
+          onClick={() => fileInputRef.current && fileInputRef.current.click()}
+          className="h-9 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2 select-none"
+        >
+          SELECCIONAR
+        </button>
         <button
           onClick={handleCapture}
           disabled={!canShoot}
@@ -307,6 +367,7 @@ export default function CameraPreview({ onCapture, onClose }) {
 
       <canvas ref={workCanvasRef} className="hidden" />
       <canvas ref={dispSrcRef} className="hidden" />
+      <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFilePicked} />
     </div>
   )
 }
