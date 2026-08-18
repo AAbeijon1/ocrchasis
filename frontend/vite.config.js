@@ -2,15 +2,22 @@ import fs from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// HTTPS solo si existen los certs (dev local). En build/producción no hacen falta.
+const hasCerts = fs.existsSync('./certs/key.pem') && fs.existsSync('./certs/cert.pem')
+
 export default defineConfig({
   plugins: [react()],
   server: {
     host: true,
     strictPort: true,
-    https: {
-      key: fs.readFileSync('./certs/key.pem'),
-      cert: fs.readFileSync('./certs/cert.pem'),
-    },
+    ...(hasCerts
+      ? {
+          https: {
+            key: fs.readFileSync('./certs/key.pem'),
+            cert: fs.readFileSync('./certs/cert.pem'),
+          },
+        }
+      : {}),
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8010',
