@@ -151,4 +151,11 @@ else:
     log.info("FRONTEND_DIR (%s) no existe — omitiendo static mount (modo desarrollo)", FRONTEND_DIR)
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host="0.0.0.0", port=PORT, reload=True)
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=PORT,
+        reload=True,
+        ssl_certfile=os.getenv("SSL_CERTFILE") or None,
+        ssl_keyfile=os.getenv("SSL_KEYFILE") or None,
+    )

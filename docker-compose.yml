@@ -36,11 +36,18 @@ services:
       - MODEL_PATH=${MODEL_PATH:-/app/model.pt}
       - YOLO_CONFIG_DIR=/tmp/ultralytics
       - PORT=${PORT:-8000}
+      - SSL_CERTFILE=${SSL_CERTFILE:-}
+      - SSL_KEYFILE=${SSL_KEYFILE:-}
     ports:
       - "${PORT:-8000}:${PORT:-8000}"
     volumes:
       - uploads_data:/app/data/uploads
       - outputs_data:/app/data/outputs
+      # HTTPS (requerido para la cámara en el celular): descomentar estas líneas
+      # y ajustar las rutas a tus certs en el server. Después definir en el stack
+      # SSL_CERTFILE=/app/certs/fullchain.pem y SSL_KEYFILE=/app/certs/privkey.pem
+      # - ./certs/fullchain.pem:/app/certs/fullchain.pem:ro
+      # - ./certs/privkey.pem:/app/certs/privkey.pem:ro
 
 volumes:
   pgdata:
