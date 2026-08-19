@@ -6,6 +6,8 @@ import react from '@vitejs/plugin-react'
 const hasCerts = fs.existsSync('./certs/key.pem') && fs.existsSync('./certs/cert.pem')
 
 export default defineConfig({
+  // Base path para subpath (ej. /ocrchasis/ en prod). Dev usa "/"
+  base: process.env.VITE_BASE_PATH || '/',
   plugins: [react()],
   server: {
     host: true,

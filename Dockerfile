@@ -4,7 +4,9 @@ WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ .
-RUN npm run build
+# VITE_BASE_PATH: la app en prod queda en un subpath (ej. /ocrchasis/), no en la raíz
+ARG VITE_BASE_PATH=/ocrchasis/
+RUN VITE_BASE_PATH=$VITE_BASE_PATH npm run build
 
 # Stage 2: Backend runtime
 FROM python:3.11-slim
