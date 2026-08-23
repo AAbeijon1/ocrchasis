@@ -80,14 +80,14 @@ export default function App() {
     setValidateResults(null)
   }, [proc, val])
 
-  const handleCameraCapture = useCallback((motorFile, labelFile) => {
+  const handleCameraCapture = useCallback((motorFile, labelFile, motorText) => {
     setShowCamera(false)
     setError(null)
     setValidateDialog(null)
     setValidateResults(null)
     proc.reset()
     val.reset()
-    val.handleCameraPair(motorFile, labelFile)
+    val.handleCameraPair(motorFile, labelFile, motorText)
   }, [proc, val])
 
   const handleHistorySelect = useCallback((item) => {

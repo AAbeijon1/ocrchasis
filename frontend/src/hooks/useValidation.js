@@ -90,7 +90,7 @@ export default function useValidation({ results, currentFrame, done, processing,
     setValidationStep('result')
   }, [motorFirstText, motorFirstRecordId, motorFirstImageUrl])
 
-  const handleCameraPair = useCallback(async (motorFile, labelFile) => {
+  const handleCameraPair = useCallback(async (motorFile, labelFile, motorTextArg) => {
     setValidationStep('processing')
     setValidationError(null)
     setValidationResult(null)
@@ -102,7 +102,7 @@ export default function useValidation({ results, currentFrame, done, processing,
         throw new Error('No se pudo procesar la imagen del motor')
       }
       const motorDet = motRes.data.data.detections?.find((d) => d.class_name === 'nmotor')
-      const motorText = motorDet?.ocr_text || ''
+      const motorText = motorDet?.ocr_text || motorTextArg || ''
       if (!motorText) {
         throw new Error('No se pudo leer el numero de motor')
       }

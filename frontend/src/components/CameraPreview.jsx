@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
+import axios from 'axios'
 import API_BASE from '../config.js'
 
 const DRAGON_GREEN = '#87a987'
@@ -21,12 +22,14 @@ export default function CameraPreview({ onCapture, onClose }) {
   const sendDimsRef = useRef({ w: 640, h: 480 })
   const stepRef = useRef('motor')
   const motorFileRef = useRef(null)
+  const motorTextRef = useRef(null)
   const fileInputRef = useRef(null)
   const pickedRef = useRef(null)
 
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
   const [capturing, setCapturing] = useState(false)
+  const [readError, setReadError] = useState(null)
   const [wsState, setWsState] = useState('connecting')
   const [step, setStep] = useState('motor')
   const [fileMode, setFileMode] = useState(false)
@@ -36,6 +39,7 @@ export default function CameraPreview({ onCapture, onClose }) {
     stepRef.current = next
     setStep(next)
     detectionsRef.current = []
+    setReadError(null)
     setDetInfo({ hasDet: false, bestConf: 0, latency: 0 })
   }, [])
 
@@ -217,34 +221,63 @@ export default function CameraPreview({ onCapture, onClose }) {
     }
   }, [drawLoop, captureAndSend])
 
-  const handleCapture = useCallback(() => {
+  const makeCaptureFile = useCallback((work, src, vw, vh) => {
+    return new Promise((resolve) => {
+      work.width = vw
+      work.height = vh
+      work.getContext('2d').drawImage(src, 0, 0, vw, vh)
+      work.toBlob((blob) => {
+        if (!blob) return resolve(null)
+        resolve(new File([blob], `cam_${Date.now()}.jpg`, { type: 'image/jpeg' }))
+      }, 'image/jpeg', 0.92)
+    })
+  }, [])
+
+  const readMotorText = useCallback(async (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/preview/read-motor`, form, { timeout: 30000 })
+      return res.data?.motor_text || ''
+    } catch {
+      return ''
+    }
+  }, [])
+
+  const handleCapture = useCallback(async () => {
+    if (capturing) return
     const work = workCanvasRef.current
     const src = dispSrcRef.current && dispSrcRef.current.width > 0 ? dispSrcRef.current : videoRef.current
-    if (!work || !src || capturing) return
+    if (!work || !src) return
 
     const vw = src.videoWidth || src.width
     const vh = src.videoHeight || src.height
     if (!vw || !vh) return
 
     setCapturing(true)
-    work.width = vw
-    work.height = vh
-    work.getContext('2d').drawImage(src, 0, 0, vw, vh)
+    const file = await makeCaptureFile(work, src, vw, vh)
+    if (!file) { setCapturing(false); return }
 
-    work.toBlob((blob) => {
+    if (stepRef.current === 'motor') {
+      setReadError(null)
+      const motorText = await readMotorText(file)
       setCapturing(false)
-      if (!blob) return
-      const file = new File([blob], `cam_${Date.now()}.jpg`, { type: 'image/jpeg' })
-      if (stepRef.current === 'motor') {
+      if (motorText) {
         motorFileRef.current = file
+        motorTextRef.current = motorText
         changeStep('etiqueta')
       } else {
-        const motorFile = motorFileRef.current
-        motorFileRef.current = null
-        onCapture(motorFile, file)
+        setReadError('NO SE PUDO LEER EL NUMERO DEL MOTOR - REENCUADRE Y REPITA')
       }
-    }, 'image/jpeg', 0.92)
-  }, [capturing, onCapture, changeStep])
+    } else {
+      const motorFile = motorFileRef.current
+      const motorText = motorTextRef.current
+      motorFileRef.current = null
+      motorTextRef.current = null
+      setCapturing(false)
+      onCapture(motorFile, file, motorText)
+    }
+  }, [capturing, onCapture, changeStep, makeCaptureFile, readMotorText])
 
   const isMotor = step === 'motor'
   const okConf = detInfo.hasDet && detInfo.bestConf >= SHOOT_CONF
@@ -322,6 +355,13 @@ export default function CameraPreview({ onCapture, onClose }) {
           <div className="absolute top-4 inset-x-0 flex justify-center pointer-events-none">
             <div className={`px-4 py-1.5 rounded text-[11px] font-bold tracking-widest border ${isMotor ? 'text-dragon-green border-dragon-green/60' : 'text-dragon-yellow border-dragon-yellow/60'} bg-black/60`}>
               {isMotor ? 'MOTOR DETECTADO - FOTOS' : 'ETIQUETA DETECTADA - FOTOS'}
+            </div>
+          </div>
+        )}
+        {readError && (
+          <div className="absolute top-20 inset-x-0 flex justify-center pointer-events-none">
+            <div className="px-4 py-2 rounded text-[12px] font-bold tracking-widest text-dragon-red border border-dragon-red/70 bg-black/70">
+              {readError}
             </div>
           </div>
         )}

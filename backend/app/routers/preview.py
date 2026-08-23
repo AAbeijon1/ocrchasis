@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, File, UploadFile
 
 from app.config import DETECTION_CONFIDENCE
 
@@ -70,6 +70,26 @@ def _detect_frame(jpeg_bytes: bytes, target: str) -> list[dict]:
                 "confidence": round(float(conf), 4),
             })
     return dets
+
+
+@router.post("/preview/read-motor")
+async def read_motor_preview(file: UploadFile = File(...)):
+    """Lee el número del motor (OCR) SIN guardar registro. Gate del botón de captura."""
+    image_bytes = await file.read()
+    frame = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return {"success": False, "motor_text": ""}
+    from app.services.yolo_detector import detect
+    from app.services.openrouter_ocr import inspect_bbox
+
+    bboxes = detect(frame, class_conf={"netiqueta": 0.20})
+    nmotor_dets = [b for b in bboxes if b.label == "nmotor"]
+    if not nmotor_dets:
+        return {"success": False, "motor_text": ""}
+    best = max(nmotor_dets, key=lambda b: b.confidence)
+    result = inspect_bbox(frame, best.model_dump())
+    motor_text = result["motor_number"] if result["is_motor"] else ""
+    return {"success": bool(motor_text), "motor_text": motor_text}
 
 
 @router.websocket("/preview/detect")
