@@ -25,6 +25,21 @@ export default function CameraPreview({ onClose }) {
   const [wsState, setWsState] = useState('connecting')
   const [state, setState] = useState(null)
   const [lastResults, setLastResults] = useState([])
+  const [history, setHistory] = useState([])
+  const [showHistory, setShowHistory] = useState(true)
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API_BASE}/api/v1/sessions/report?match=all&t=${Date.now()}`, { timeout: 8000 })
+      if (res.data?.success) setHistory(res.data.sessions || [])
+    } catch { /* ignore */ }
+  }, [])
+
+  useEffect(() => {
+    loadHistory()
+    const t = setInterval(loadHistory, 5000)
+    return () => clearInterval(t)
+  }, [loadHistory])
 
   const connectWs = useCallback((retryCount = 0) => {
     const base = API_BASE.replace(/^http/, 'ws')
@@ -274,6 +289,28 @@ export default function CameraPreview({ onClose }) {
     } catch { /* ignore */ }
   }, [state])
 
+  const handleReprint = useCallback(async (s) => {
+    const motor = s.motor_text || ''
+    if (!motor) return
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
+        motor_text: motor, barcode_text: s.barcode_text || motor,
+      }, { responseType: 'blob', timeout: 15000 })
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+      const iframe = document.createElement('iframe')
+      iframe.style.position = 'fixed'
+      iframe.style.right = '0'
+      iframe.style.bottom = '0'
+      iframe.style.width = '0'
+      iframe.style.height = '0'
+      iframe.style.border = '0'
+      iframe.src = url
+      document.body.appendChild(iframe)
+      iframe.onload = () => { try { iframe.contentWindow.focus(); iframe.contentWindow.print() } catch { /* ignore */ } }
+      setTimeout(() => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); window.URL.revokeObjectURL(url) }, 60000)
+    } catch { /* ignore */ }
+  }, [])
+
   // Impresión automática al coincidir (do_print = true)
   const printedRef = useRef(null)
   useEffect(() => {
@@ -295,97 +332,129 @@ export default function CameraPreview({ onClose }) {
         </button>
       </div>
 
-      <div className="flex-1 relative min-h-0">
-        <video ref={videoRef} autoPlay muted playsInline className="hidden" />
-        <canvas ref={displayCanvasRef} className="w-full h-full" />
+      {/* Zona principal: cámara + panel lateral de historial */}
+      <div className="flex-1 flex min-h-0">
+        <div className="flex-1 relative min-h-0">
+          <video ref={videoRef} autoPlay muted playsInline className="hidden" />
+          <canvas ref={displayCanvasRef} className="w-full h-full" />
 
-        {/* Mensaje principal GRANDE y central */}
-        {ready && !error && state?.message && (
-          <div className="absolute inset-x-0 bottom-24 flex justify-center px-4 pointer-events-none">
-            <div className="px-6 py-3 rounded-xl border-2 bg-black/85 text-center shadow-2xl max-w-[92%]" style={{ borderColor: msgColor }}>
-              <div className="text-2xl font-black tracking-widest" style={{ color: msgColor }}>
-                {state.message}
+          {/* Mensaje principal GRANDE y central */}
+          {ready && !error && state?.message && (
+            <div className="absolute inset-x-0 bottom-6 flex justify-center px-4 pointer-events-none">
+              <div className="px-6 py-3 rounded-xl border-2 bg-black/85 text-center shadow-2xl max-w-[92%]" style={{ borderColor: msgColor }}>
+                <div className="text-2xl font-black tracking-widest" style={{ color: msgColor }}>
+                  {state.message}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {!ready && !error && (
-          <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
-            INICIANDO CAMARA...
-          </div>
-        )}
-        {error && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
-            <div className="text-dragon-red text-sm tracking-widest">{error}</div>
-            <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-9 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
-              SELECCIONAR IMAGEN
-            </button>
-            <button onClick={startCamera} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
-              REINTENTAR CAMARA
-            </button>
-            <button onClick={onClose} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2">
-              CERRAR
-            </button>
+          {!ready && !error && (
+            <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
+              INICIANDO CAMARA...
+            </div>
+          )}
+          {error && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
+              <div className="text-dragon-red text-sm tracking-widest">{error}</div>
+              <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-9 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
+                SELECCIONAR IMAGEN
+              </button>
+              <button onClick={startCamera} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+                REINTENTAR CAMARA
+              </button>
+              <button onClick={onClose} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2">
+                CERRAR
+              </button>
+            </div>
+          )}
+
+          {/* Botón para abrir/cerrar el panel de historial */}
+          <button
+            onClick={() => setShowHistory((s) => !s)}
+            className="absolute top-3 right-3 h-9 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-surface border border-dragon-border text-dragon-blue hover:bg-dragon-border2"
+          >
+            {showHistory ? 'OCULTAR HISTORIAL' : 'HISTORIAL'}
+          </button>
+        </div>
+
+        {/* Panel lateral: historial + reimprimir */}
+        {showHistory && (
+          <div className="w-[300px] shrink-0 border-l border-dragon-border bg-dragon-surface flex flex-col min-h-0">
+            <div className="px-3 py-2 text-[10px] text-dragon-gray2 uppercase tracking-[0.2em] border-b border-dragon-border shrink-0">
+              HISTORIAL
+            </div>
+            <div className="flex-1 overflow-auto p-2">
+              {history.length === 0 ? (
+                <div className="text-dragon-gray3 text-[10px] text-center py-6">SIN CONTROLES</div>
+              ) : (
+                history.map((s, i) => {
+                  const ok = s.match_result === true
+                  const ng = s.match_result === false
+                  return (
+                    <div key={s.id} className="mb-1.5 rounded border border-dragon-border bg-dragon-input/40 p-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[9px] text-dragon-gray3 font-mono">
+                          {s.timestamp ? new Date(s.timestamp).toLocaleTimeString() : ''}
+                        </span>
+                        {ok || ng ? (
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${ok ? 'bg-dragon-green/20 text-dragon-green' : 'bg-dragon-red/20 text-dragon-red'}`}>
+                            {ok ? 'OK' : 'NG'}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-dragon-gray3/20 text-dragon-gray2">—</span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-mono text-dragon-green truncate" title={s.motor_text}>
+                        {s.motor_text || '—'}
+                      </div>
+                      <div className="text-[10px] font-mono text-dragon-yellow truncate" title={s.barcode_text}>
+                        {s.barcode_text || '—'}
+                      </div>
+                      {ng && (
+                        <button
+                          onClick={() => handleReprint(s)}
+                          className="mt-1.5 w-full px-2 py-1 rounded text-[9px] font-bold tracking-wider bg-dragon-yellow/15 text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-yellow/25"
+                        >
+                          REIMPRIMIR ETIQUETA
+                        </button>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Último control completado */}
-      {lastResults.length > 0 && (
-        <div className="px-4 py-2 border-t border-dragon-border bg-dragon-input/40 shrink-0">
-          <div className="text-[9px] text-dragon-gray2 uppercase tracking-[0.2em] mb-1">ULTIMO CONTROL</div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+      {/* Barra inferior de acciones */}
+      <div className="px-4 py-2.5 border-t border-dragon-border bg-dragon-surface shrink-0 flex items-center gap-2">
+        <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+          REINICIAR
+        </button>
+        <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2">
+          SELECCIONAR
+        </button>
+        {pickedRef.current && (
+          <button onClick={goToCamera} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+            CAMARA
+          </button>
+        )}
+        <div className="flex-1" />
+        {lastResults[0] && (
+          <div className="flex items-center gap-3 text-[12px]">
             <span className="font-bold" style={{ color: lastResults[0].match ? DRAGON_GREEN : DRAGON_RED }}>
               {lastResults[0].match ? 'OK' : 'NG'}
             </span>
             <span className="font-mono text-dragon-green">{lastResults[0].motor}</span>
             <span className="text-dragon-gray2">&rarr;</span>
             <span className="font-mono text-dragon-yellow">{lastResults[0].etiqueta}</span>
-            <span className="text-[9px] text-dragon-gray3 font-mono">
-              {new Date(lastResults[0].at).toLocaleTimeString()}
-            </span>
             {lastResults[0].match === false && (
-              <span className="text-[10px] font-bold text-dragon-yellow">
-                ETIQUETA ENVIADA A IMPRIMIR
-              </span>
+              <span className="text-[10px] font-bold text-dragon-yellow">ENVIADA A IMPRIMIR</span>
             )}
           </div>
-        </div>
-      )}
-
-      {/* Panel de estado */}
-      <div className="px-4 py-3 border-t border-dragon-border bg-dragon-surface shrink-0">
-        <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-dragon-gray2 tracking-wider">
-          <span>
-            PASO: <span className="font-bold" style={{ color: state?.step === 'ETIQUETA' ? DRAGON_YELLOW : DRAGON_GREEN }}>
-              {state?.step === 'ETIQUETA' ? 'ETIQUETA' : 'MOTOR'}
-            </span>
-          </span>
-          <span>CHASIS: <span className="font-bold text-dragon-green">{state?.motor_text || '—'}</span></span>
-          <span>ETIQUETA: <span className="font-bold text-dragon-green">{state?.barcode_text || '—'}</span></span>
-          {state?.match !== undefined && state?.match !== null && (
-            <span className="font-bold" style={{ color: state.match ? DRAGON_GREEN : DRAGON_RED }}>
-              {state.match ? 'COINCIDE' : 'NO COINCIDE'}
-            </span>
-          )}
-          {state?.session_id && (
-            <span className="font-bold text-dragon-green">SESION GUARDADA</span>
-          )}
-        </div>
-        <div className="mt-2 flex gap-2">
-          <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
-            REINICIAR
-          </button>
-          <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2">
-            SELECCIONAR
-          </button>
-          {pickedRef.current && (
-            <button onClick={goToCamera} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
-              CAMARA
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       <canvas ref={workCanvasRef} className="hidden" />
