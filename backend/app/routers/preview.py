@@ -92,6 +92,51 @@ async def read_motor_preview(file: UploadFile = File(...)):
     return {"success": bool(motor_text), "motor_text": motor_text}
 
 
+@router.websocket("/preview/stream")
+async def preview_stream(ws: WebSocket):
+    """WS real-time: el cliente manda frames y el motor de inspección responde estado.
+
+    Mensajes entrantes: {frame: base64jpeg} (u opcional {cmd:'reset'}).
+    Respuesta: snapshot del InspectionEngine (phase, message, motor_text, match, boxes, ...).
+    """
+    from app.services.inspection_engine import get_engine
+
+    engine = get_engine()
+    await ws.accept()
+    try:
+        while True:
+            data = await ws.receive_json()
+            cmd = data.get("cmd")
+            if cmd == "reset":
+                engine.reset()
+                await ws.send_json(engine._snapshot())
+                continue
+            frame_b64 = data.get("frame", "")
+            if frame_b64:
+                try:
+                    jpeg = base64.b64decode(frame_b64)
+                except Exception:
+                    jpeg = None
+            else:
+                jpeg = None
+            if not jpeg:
+                await ws.send_json(engine._snapshot())
+                continue
+            img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                await ws.send_json(engine._snapshot())
+                continue
+            snap = await asyncio.to_thread(engine.submit_frame, img)
+            await ws.send_json(snap)
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        try:
+            await ws.send_json({"error": str(e), "phase": "ERROR"})
+        except Exception:
+            pass
+
+
 @router.websocket("/preview/detect")
 async def preview_detect(ws: WebSocket):
     """WS: recibe {frame: base64jpeg, target: 'nmotor'|'netiqueta'}, responde {detections, latency_ms}."""

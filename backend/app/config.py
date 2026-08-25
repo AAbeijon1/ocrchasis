@@ -25,3 +25,9 @@ DETECTION_CONFIDENCE = float(os.getenv("DETECTION_CONFIDENCE", "0.20"))
 OCR_MIN_CONFIDENCE = float(os.getenv("OCR_MIN_CONFIDENCE", "0.05"))
 STREAM_FRAME_INTERVAL = float(os.getenv("STREAM_FRAME_INTERVAL", "2.0"))
 PORT = int(os.getenv("PORT", "8000"))
+
+# Motor de inspección en tiempo real
+MOTOR_CONFIRM_FRAMES = int(os.getenv("MOTOR_CONFIRM_FRAMES", "5"))
+ETIQUETA_CONFIRM_FRAMES = int(os.getenv("ETIQUETA_CONFIRM_FRAMES", "4"))
+ETIQUETA_CONFIDENCE = float(os.getenv("ETIQUETA_CONFIDENCE", "0.08"))
+COOLDOWN_SEC = float(os.getenv("COOLDOWN_SEC", "2.0"))

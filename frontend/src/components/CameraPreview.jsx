@@ -7,10 +7,9 @@ const DRAGON_RED = '#c4746e'
 const DRAGON_YELLOW = '#c8a95a'
 const DRAGON_BG = '#1D1C19'
 const SEND_MAX_W = 640
-const DETECT_INTERVAL_MS = 250 // ~4 fps: cámara y caja sincronizadas
-const SHOOT_CONF = 0.60 // confianza "buena" para disparar
+const SEND_INTERVAL_MS = 200 // ~5 fps
 
-export default function CameraPreview({ onCapture, onClose }) {
+export default function CameraPreview({ onClose }) {
   const videoRef = useRef(null)
   const displayCanvasRef = useRef(null)
   const workCanvasRef = useRef(null)
@@ -18,34 +17,17 @@ export default function CameraPreview({ onCapture, onClose }) {
   const wsRef = useRef(null)
   const streamRef = useRef(null)
   const rafRef = useRef(0)
-  const detectionsRef = useRef([])
-  const sendDimsRef = useRef({ w: 640, h: 480 })
-  const stepRef = useRef('motor')
-  const motorFileRef = useRef(null)
-  const motorTextRef = useRef(null)
   const fileInputRef = useRef(null)
   const pickedRef = useRef(null)
 
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
-  const [capturing, setCapturing] = useState(false)
-  const [readError, setReadError] = useState(null)
   const [wsState, setWsState] = useState('connecting')
-  const [step, setStep] = useState('motor')
-  const [fileMode, setFileMode] = useState(false)
-  const [detInfo, setDetInfo] = useState({ hasDet: false, bestConf: 0, latency: 0 })
-
-  const changeStep = useCallback((next) => {
-    stepRef.current = next
-    setStep(next)
-    detectionsRef.current = []
-    setReadError(null)
-    setDetInfo({ hasDet: false, bestConf: 0, latency: 0 })
-  }, [])
+  const [state, setState] = useState(null)
 
   const connectWs = useCallback((retryCount = 0) => {
     const base = API_BASE.replace(/^http/, 'ws')
-    const ws = new WebSocket(`${base}/api/v1/preview/detect`)
+    const ws = new WebSocket(`${base}/api/v1/preview/stream`)
     wsRef.current = ws
     setWsState('connecting')
     ws.onopen = () => { retryCount = 0; setWsState('open') }
@@ -61,31 +43,27 @@ export default function CameraPreview({ onCapture, onClose }) {
     ws.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data)
-        if (Array.isArray(msg.detections)) {
-          detectionsRef.current = msg.detections
-          const best = msg.detections.reduce((m, d) => (d.confidence > m ? d.confidence : m), 0)
-          setDetInfo({ hasDet: msg.detections.length > 0, bestConf: best, latency: msg.latency_ms || 0 })
+        if (msg && msg.phase) {
+          setState(msg)
+          // refrescar caja de detección (boxes en coordenadas del frame enviado a 640px)
+          detectionsRef.current = msg.boxes || []
         }
       } catch { /* ignore */ }
     }
   }, [])
 
+  const detectionsRef = useRef([])
+  const sendDimsRef = useRef({ w: 640, h: 480 })
+
   const sendFrame = useCallback((source) => {
     const ws = wsRef.current
-    const src = dispSrcRef.current
     const work = workCanvasRef.current
-    if (!ws || !src || !work || ws.readyState !== WebSocket.OPEN) return
+    if (!ws || !work || ws.readyState !== WebSocket.OPEN) return
 
     const vw = source.videoWidth || source.naturalWidth || source.width
     const vh = source.videoHeight || source.naturalHeight || source.height
     if (!vw || !vh) return
 
-    // Frame de visualización (resolución completa) — el MISMO que se analiza
-    src.width = vw
-    src.height = vh
-    src.getContext('2d').drawImage(source, 0, 0, vw, vh)
-
-    // Copia a 640px para detección
     const w = SEND_MAX_W
     const h = Math.round((vh / vw) * w)
     work.width = w
@@ -98,69 +76,13 @@ export default function CameraPreview({ onCapture, onClose }) {
       const reader = new FileReader()
       reader.onloadend = () => {
         const b64 = String(reader.result).split(',')[1]
-        const target = stepRef.current === 'motor' ? 'nmotor' : 'netiqueta'
-        wsRef.current.send(JSON.stringify({ frame: b64, target }))
+        wsRef.current.send(JSON.stringify({ frame: b64 }))
       }
       reader.readAsDataURL(blob)
     }, 'image/jpeg', 0.7)
   }, [])
 
-  const captureAndSend = useCallback(() => {
-    if (pickedRef.current || !videoRef.current) return
-    sendFrame(videoRef.current)
-  }, [sendFrame])
-
-  const startCamera = useCallback(async () => {
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setError('Sin cámara disponible (requiere HTTPS o localhost). Usá SELECCIONAR IMAGEN.')
-        return
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      })
-      streamRef.current = stream
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        await videoRef.current.play().catch(() => {})
-      }
-      setReady(true)
-      setError(null)
-    } catch (e) {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setError('Sin cámara disponible (requiere HTTPS o localhost). Usá SELECCIONAR IMAGEN.')
-      } else if (e && e.name === 'NotAllowedError') {
-        setError('Permiso de cámara denegado')
-      } else {
-        setError((e && e.message) || 'No se pudo acceder a la cámara')
-      }
-    }
-  }, [])
-
-  const goToCamera = useCallback(() => {
-    pickedRef.current = null
-    setFileMode(false)
-    if (!ready) startCamera()
-  }, [ready, startCamera])
-
-  const handleFilePicked = useCallback((e) => {
-    const file = e.target.files && e.target.files[0]
-    e.target.value = ''
-    if (!file) return
-    const img = new Image()
-    const url = URL.createObjectURL(file)
-    img.onload = () => {
-      pickedRef.current = img
-      setFileMode(true)
-      setError(null)
-      sendFrame(img)
-      URL.revokeObjectURL(url)
-    }
-    img.onerror = () => URL.revokeObjectURL(url)
-    img.src = url
-  }, [sendFrame])
-
+  // dibujo en pantalla (resolución completa) para WYSIWYG
   const drawLoop = useCallback(() => {
     const canvas = displayCanvasRef.current
     const src = dispSrcRef.current
@@ -185,13 +107,12 @@ export default function CameraPreview({ onCapture, onClose }) {
           ctx.drawImage(src, dx, dy, vw, vh)
 
           const { w: sw, h: sh } = sendDimsRef.current
-          const isMotor = stepRef.current === 'motor'
           for (const d of detectionsRef.current) {
             const bx = (d.x1 / sw) * vw + dx
             const by = (d.y1 / sh) * vh + dy
             const bw = ((d.x2 - d.x1) / sw) * vw
             const bh = ((d.y2 - d.y1) / sh) * vh
-            drawBox(ctx, bx, by, bw, bh, d.confidence, scale, isMotor)
+            drawBox(ctx, bx, by, bw, bh, d.confidence, scale, d.label !== 'netiqueta')
           }
         }
       }
@@ -199,10 +120,50 @@ export default function CameraPreview({ onCapture, onClose }) {
     rafRef.current = requestAnimationFrame(drawLoop)
   }, [])
 
+  // copia del frame actual a dispSrc para mostrar (el MISMO que se analiza)
+  const mirrorToDisplay = useCallback(() => {
+    const src = dispSrcRef.current
+    const video = videoRef.current
+    if (src && video && video.videoWidth) {
+      const vw = video.videoWidth
+      const vh = video.videoHeight
+      src.width = vw
+      src.height = vh
+      src.getContext('2d').drawImage(video, 0, 0, vw, vh)
+    }
+  }, [])
+
+  const startCamera = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setError('Sin cámara disponible (requiere HTTPS o localhost). Usá SELECCIONAR.')
+        return
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream
+        await videoRef.current.play().catch(() => {})
+      }
+      setReady(true)
+      setError(null)
+    } catch (e) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setError('Sin cámara disponible (requiere HTTPS o localhost). Usá SELECCIONAR.')
+      } else if (e && e.name === 'NotAllowedError') {
+        setError('Permiso de cámara denegado')
+      } else {
+        setError((e && e.message) || 'No se pudo acceder a la cámara')
+      }
+    }
+  }, [])
+
   useEffect(() => {
     connectWs()
     startCamera()
-
     return () => {
       cancelAnimationFrame(rafRef.current)
       if (wsRef.current) wsRef.current.close()
@@ -212,96 +173,63 @@ export default function CameraPreview({ onCapture, onClose }) {
 
   useEffect(() => {
     rafRef.current = requestAnimationFrame(drawLoop)
+    return () => cancelAnimationFrame(rafRef.current)
+  }, [drawLoop])
+
+  // loop de captura: manda frames cada SEND_INTERVAL_MS y mantiene el display sincronizado
+  useEffect(() => {
+    if (!ready) return
+    mirrorDisplay()
     const timer = setInterval(() => {
-      if (!pickedRef.current) captureAndSend()
-    }, DETECT_INTERVAL_MS)
-    return () => {
-      cancelAnimationFrame(rafRef.current)
-      clearInterval(timer)
-    }
-  }, [drawLoop, captureAndSend])
-
-  const makeCaptureFile = useCallback((work, src, vw, vh) => {
-    return new Promise((resolve) => {
-      work.width = vw
-      work.height = vh
-      work.getContext('2d').drawImage(src, 0, 0, vw, vh)
-      work.toBlob((blob) => {
-        if (!blob) return resolve(null)
-        resolve(new File([blob], `cam_${Date.now()}.jpg`, { type: 'image/jpeg' }))
-      }, 'image/jpeg', 0.92)
-    })
-  }, [])
-
-  const readMotorText = useCallback(async (file) => {
-    const form = new FormData()
-    form.append('file', file)
-    try {
-      const res = await axios.post(`${API_BASE}/api/v1/preview/read-motor`, form, { timeout: 30000 })
-      return res.data?.motor_text || ''
-    } catch {
-      return ''
-    }
-  }, [])
-
-  const handleCapture = useCallback(async () => {
-    if (capturing) return
-    const work = workCanvasRef.current
-    const src = dispSrcRef.current && dispSrcRef.current.width > 0 ? dispSrcRef.current : videoRef.current
-    if (!work || !src) return
-
-    const vw = src.videoWidth || src.width
-    const vh = src.videoHeight || src.height
-    if (!vw || !vh) return
-
-    setCapturing(true)
-    const file = await makeCaptureFile(work, src, vw, vh)
-    if (!file) { setCapturing(false); return }
-
-    if (stepRef.current === 'motor') {
-      setReadError(null)
-      const motorText = await readMotorText(file)
-      setCapturing(false)
-      if (motorText) {
-        motorFileRef.current = file
-        motorTextRef.current = motorText
-        changeStep('etiqueta')
-      } else {
-        setReadError('NO SE PUDO LEER EL NUMERO DEL MOTOR - REENCUADRE Y REPITA')
+      if (!pickedRef.current) {
+        mirrorDisplay()
+        sendFrame(videoRef.current)
       }
-    } else {
-      const motorFile = motorFileRef.current
-      const motorText = motorTextRef.current
-      motorFileRef.current = null
-      motorTextRef.current = null
-      setCapturing(false)
-      onCapture(motorFile, file, motorText)
-    }
-  }, [capturing, onCapture, changeStep, makeCaptureFile, readMotorText])
+    }, SEND_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [ready, mirrorDisplay, sendFrame])
 
-  const isMotor = step === 'motor'
-  const okConf = detInfo.hasDet && detInfo.bestConf >= SHOOT_CONF
-  const canShoot = !capturing && (fileMode || (ready && wsState === 'open' && detInfo.hasDet))
-  const hintText = isMotor ? 'ENCUADRE EL MOTOR DENTRO DE LA ZONA' : 'ENCUADRE LA ETIQUETA DENTRO DE LA ZONA'
-  const searchText = isMotor ? 'BUSCANDO NMOTOR...' : 'BUSCANDO ETIQUETA...'
-  const foundText = isMotor
-    ? `NMOTOR ${(detInfo.bestConf * 100).toFixed(0)}% · ${detInfo.latency}ms`
-    : `ETIQUETA ${(detInfo.bestConf * 100).toFixed(0)}% · ${detInfo.latency}ms`
+  const handleFilePicked = useCallback((e) => {
+    const file = e.target.files && e.target.files[0]
+    e.target.value = ''
+    if (!file) return
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      pickedRef.current = img
+      const src = dispSrcRef.current
+      src.width = img.naturalWidth
+      src.height = img.naturalHeight
+      src.getContext('2d').drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight)
+      sendFrame(img)
+      URL.revokeObjectURL(url)
+    }
+    img.onerror = () => URL.revokeObjectURL(url)
+    img.src = url
+  }, [sendFrame])
+
+  const handleReset = useCallback(() => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ cmd: 'reset' }))
+    }
+  }, [])
+
+  const goToCamera = useCallback(() => {
+    pickedRef.current = null
+    if (!ready) startCamera()
+  }, [ready, startCamera])
+
+  const phase = state?.phase || 'DETECTING_MOTOR'
+  const busy = phase === 'OCR_MOTOR' || phase === 'OCR_ETIQUETA'
+  const match = state?.match
+  const color = match === true ? DRAGON_GREEN : match === false ? DRAGON_RED : DRAGON_YELLOW
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
       <div className="flex items-center justify-between px-4 h-14 border-b border-dragon-border bg-dragon-surface shrink-0">
-        <span className="text-dragon-green text-sm font-bold tracking-[0.2em]">
-          {isMotor ? 'PASO 1 · CAMARA MOTOR' : 'PASO 2 · CAMARA ETIQUETA'}
-        </span>
-        <span className={`text-[10px] tracking-wider ${wsState === 'open' && detInfo.hasDet ? 'text-dragon-green' : wsState === 'error' ? 'text-dragon-red' : 'text-dragon-gray3'}`}>
-          {wsState === 'error'
-            ? 'SIN SERVICIO DE DETECCION'
-            : wsState !== 'open'
-              ? 'CONECTANDO DETECTOR...'
-              : detInfo.hasDet
-                ? foundText
-                : searchText}
+        <span className="text-dragon-green text-sm font-bold tracking-[0.2em]">INSPECCION EN VIVO</span>
+        <span className={`text-[10px] tracking-wider ${wsState === 'open' ? 'text-dragon-green' : 'text-dragon-red'}`}>
+          {wsState === 'open' ? (busy ? 'PROCESANDO...' : phase) : 'CONECTANDO DETECTOR...'}
         </span>
         <button onClick={onClose} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2">
           CERRAR
@@ -311,18 +239,8 @@ export default function CameraPreview({ onCapture, onClose }) {
       <div className="flex-1 relative min-h-0">
         <video ref={videoRef} autoPlay muted playsInline className="hidden" />
         <canvas ref={displayCanvasRef} className="w-full h-full" />
-        {(ready || fileMode) && wsState === 'open' && (
-          <div className="absolute bottom-16 right-4 flex flex-col items-center gap-1 pointer-events-none">
-            <ConfidenceGauge conf={detInfo.bestConf} />
-            <div className="px-2 py-0.5 rounded bg-black/60 border border-dragon-border text-[9px] tracking-widest text-dragon-gray2">
-              {isMotor ? 'MOTOR' : 'ETIQUETA'} · {detInfo.latency}ms
-            </div>
-            <div className={`text-[9px] tracking-wider font-bold ${okConf ? 'text-dragon-green' : 'text-dragon-gray3'}`}>
-              OK ≥ {Math.round(SHOOT_CONF * 100)}%
-            </div>
-          </div>
-        )}
-        {!ready && !error && !fileMode && (
+
+        {!ready && !error && (
           <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
             INICIANDO CAMARA...
           </div>
@@ -330,10 +248,7 @@ export default function CameraPreview({ onCapture, onClose }) {
         {error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
             <div className="text-dragon-red text-sm tracking-widest">{error}</div>
-            <button
-              onClick={() => fileInputRef.current && fileInputRef.current.click()}
-              className="h-9 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25"
-            >
+            <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-9 px-5 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
               SELECCIONAR IMAGEN
             </button>
             <button onClick={startCamera} className="h-9 px-5 rounded-md text-[11px] font-bold bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
@@ -344,65 +259,36 @@ export default function CameraPreview({ onCapture, onClose }) {
             </button>
           </div>
         )}
-        {(ready || fileMode) && wsState === 'open' && !detInfo.hasDet && (
-          <div className="absolute bottom-16 inset-x-0 flex justify-center pointer-events-none">
-            <div className="px-4 py-1.5 rounded bg-black/60 text-dragon-gray2 text-[11px] tracking-widest border border-dragon-border">
-              {hintText}
-            </div>
-          </div>
-        )}
-        {(ready || fileMode) && detInfo.hasDet && (
-          <div className="absolute top-4 inset-x-0 flex justify-center pointer-events-none">
-            <div className={`px-4 py-1.5 rounded text-[11px] font-bold tracking-widest border ${isMotor ? 'text-dragon-green border-dragon-green/60' : 'text-dragon-yellow border-dragon-yellow/60'} bg-black/60`}>
-              {isMotor ? 'MOTOR DETECTADO - FOTOS' : 'ETIQUETA DETECTADA - FOTOS'}
-            </div>
-          </div>
-        )}
-        {readError && (
-          <div className="absolute top-20 inset-x-0 flex justify-center pointer-events-none">
-            <div className="px-4 py-2 rounded text-[12px] font-bold tracking-widest text-dragon-red border border-dragon-red/70 bg-black/70">
-              {readError}
-            </div>
-          </div>
-        )}
       </div>
 
-      <div className="flex items-center justify-center gap-6 py-4 bg-dragon-surface border-t border-dragon-border shrink-0">
-        {!isMotor && (
-          <button
-            onClick={() => changeStep('motor')}
-            className="h-9 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2 select-none"
-          >
-            &#8630; RETOMAR MOTOR
+      {/* Panel de estado */}
+      <div className="px-4 py-3 border-t border-dragon-border bg-dragon-surface shrink-0">
+        <div className="text-[11px] font-bold tracking-wider mb-2" style={{ color }}>
+          {state?.message || 'Esperando...'}
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-dragon-gray2 tracking-wider">
+          <span>MOTOR: <span className="text-dragon-green">{state?.motor_text || '—'}</span></span>
+          <span>ETIQUETA: <span className="text-dragon-green">{state?.barcode_text || state?.etiqueta_text || '—'}</span></span>
+          {state?.match !== undefined && state?.match !== null && (
+            <span style={{ color: state.match ? DRAGON_GREEN : DRAGON_RED }}>
+              {state.match ? 'COINCIDE' : 'NO COINCIDE'}
+            </span>
+          )}
+          <span>FASE: <span className="text-dragon-gray">{phase}</span></span>
+        </div>
+        <div className="mt-2 flex gap-2">
+          <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+            REINICIAR
           </button>
-        )}
-        {fileMode && (
-          <button
-            onClick={goToCamera}
-            className="h-9 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2 select-none"
-          >
-            &#128247; CAMARA
+          <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2">
+            SELECCIONAR
           </button>
-        )}
-        <button
-          onClick={() => fileInputRef.current && fileInputRef.current.click()}
-          className="h-9 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2 select-none"
-        >
-          SELECCIONAR
-        </button>
-        <button
-          onClick={handleCapture}
-          disabled={!canShoot}
-          className={`h-14 w-14 rounded-full border-4 flex items-center justify-center transition-transform active:scale-95 ${
-            okConf
-              ? 'border-dragon-green bg-dragon-green/15 ring-4 ring-dragon-green/30 animate-pulse'
-              : canShoot
-                ? 'border-dragon-green bg-dragon-green/15'
-                : 'border-dragon-border bg-dragon-border cursor-not-allowed'
-          }`}
-        >
-          <span className={`h-10 w-10 rounded-full ${okConf ? 'bg-dragon-green animate-pulse' : canShoot ? 'bg-dragon-green' : 'bg-dragon-gray3'}`} />
-        </button>
+          {pickedRef.current && (
+            <button onClick={goToCamera} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+              CAMARA
+            </button>
+          )}
+        </div>
       </div>
 
       <canvas ref={workCanvasRef} className="hidden" />
@@ -412,68 +298,13 @@ export default function CameraPreview({ onCapture, onClose }) {
   )
 }
 
-function ConfidenceGauge({ conf }) {
-  const pct = Math.round(conf * 100)
-  const ok = conf >= SHOOT_CONF
-  const color = ok ? DRAGON_GREEN : conf >= 0.35 ? DRAGON_YELLOW : DRAGON_RED
-  const angle = Math.min(360, Math.max(0, conf * 360))
-  return (
-    <div
-      className="relative w-16 h-16 rounded-full shadow-lg shadow-black/60"
-      style={{ background: `conic-gradient(${color} ${angle}deg, rgba(255,255,255,0.10) ${angle}deg 360deg)` }}
-    >
-      <div className="absolute inset-[5px] rounded-full bg-black/85 flex flex-col items-center justify-center">
-        <span className={`text-base font-bold leading-none ${ok ? 'text-dragon-green' : 'text-dragon-gray2'}`}>{pct}%</span>
-        <span className="text-[8px] tracking-widest text-dragon-gray3 mt-0.5">CONF</span>
-      </div>
-    </div>
-  )
-}
-
 function drawBox(ctx, x, y, w, h, conf, scale, isMotor) {
   const color = isMotor ? DRAGON_GREEN : DRAGON_YELLOW
-  const ok = conf >= SHOOT_CONF
-  const lw = Math.max(4, Math.min(7, scale * 3))
-
-  if (ok) {
-    const t = performance.now() / 280
-    const pulse = 0.5 + 0.5 * Math.sin(t * Math.PI * 2)
-    ctx.save()
-    ctx.strokeStyle = color
-    ctx.globalAlpha = 0.2 + 0.4 * pulse
-    ctx.lineWidth = lw + 9
-    ctx.strokeRect(x, y, w, h)
-    ctx.restore()
-  }
-
-  ctx.strokeStyle = ok ? color : 'rgba(255,255,255,0.5)'
+  const lw = Math.max(3, Math.min(6, scale * 3))
+  ctx.strokeStyle = color
   ctx.lineWidth = lw
   ctx.strokeRect(x, y, w, h)
-  drawCornerMarkers(ctx, x, y, w, h, ok ? color : 'rgba(255,255,255,0.7)', scale, ok)
-}
-
-function drawCornerMarkers(ctx, x, y, w, h, color, scale, ok = false) {
-  const len = ok ? Math.max(20, Math.min(44, 30 * scale)) : Math.max(14, Math.min(32, 22 * scale))
-  ctx.lineWidth = ok ? Math.max(4, Math.min(7, scale * 3)) : Math.max(2, Math.min(4, scale * 2))
-  ctx.strokeStyle = color
-
-  ctx.beginPath()
-  ctx.moveTo(x, y); ctx.lineTo(x + len, y)
-  ctx.moveTo(x, y); ctx.lineTo(x, y + len)
-  ctx.stroke()
-
-  ctx.beginPath()
-  ctx.moveTo(x + w - len, y); ctx.lineTo(x + w, y)
-  ctx.moveTo(x + w, y); ctx.lineTo(x + w, y + len)
-  ctx.stroke()
-
-  ctx.beginPath()
-  ctx.moveTo(x, y + h - len); ctx.lineTo(x, y + h)
-  ctx.moveTo(x, y + h); ctx.lineTo(x + len, y + h)
-  ctx.stroke()
-
-  ctx.beginPath()
-  ctx.moveTo(x + w - len, y + h); ctx.lineTo(x + w, y + h)
-  ctx.moveTo(x + w, y + h - len); ctx.lineTo(x + w, y + h)
-  ctx.stroke()
+  ctx.lineWidth = 1
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)'
+  ctx.strokeRect(x - 1, y - 1, w + 2, h + 2)
 }

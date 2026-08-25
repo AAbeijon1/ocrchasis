@@ -186,7 +186,6 @@ export default function App() {
 
       {showCamera && (
         <CameraPreview
-          onCapture={handleCameraCapture}
           onClose={() => setShowCamera(false)}
         />
       )}
