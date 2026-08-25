@@ -24,6 +24,7 @@ export default function CameraPreview({ onClose }) {
   const [error, setError] = useState(null)
   const [wsState, setWsState] = useState('connecting')
   const [state, setState] = useState(null)
+  const [lastResults, setLastResults] = useState([])
 
   const connectWs = useCallback((retryCount = 0) => {
     const base = API_BASE.replace(/^http/, 'ws')
@@ -47,6 +48,21 @@ export default function CameraPreview({ onClose }) {
           setState(msg)
           // refrescar caja de detección (boxes en coordenadas del frame enviado a 640px)
           detectionsRef.current = msg.boxes || []
+          // resultado completado (tiene session_id): acumular en el visor de últimos controles
+          if (msg.session_id) {
+            setLastResults((prev) => {
+              if (prev.some((r) => r.session_id === msg.session_id)) return prev
+              const entry = {
+                session_id: msg.session_id,
+                motor: msg.motor_text || '',
+                etiqueta: msg.barcode_text || '',
+                match: msg.match,
+                printed: msg.do_print,
+                at: Date.now(),
+              }
+              return [entry, ...prev].slice(0, 12)
+            })
+          }
         }
       } catch { /* ignore */ }
     }
@@ -314,6 +330,29 @@ export default function CameraPreview({ onClose }) {
           </div>
         )}
       </div>
+
+      {/* Último control completado */}
+      {lastResults.length > 0 && (
+        <div className="px-4 py-2 border-t border-dragon-border bg-dragon-input/40 shrink-0">
+          <div className="text-[9px] text-dragon-gray2 uppercase tracking-[0.2em] mb-1">ULTIMO CONTROL</div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+            <span className="font-bold" style={{ color: lastResults[0].match ? DRAGON_GREEN : DRAGON_RED }}>
+              {lastResults[0].match ? 'OK' : 'NG'}
+            </span>
+            <span className="font-mono text-dragon-green">{lastResults[0].motor}</span>
+            <span className="text-dragon-gray2">&rarr;</span>
+            <span className="font-mono text-dragon-yellow">{lastResults[0].etiqueta}</span>
+            <span className="text-[9px] text-dragon-gray3 font-mono">
+              {new Date(lastResults[0].at).toLocaleTimeString()}
+            </span>
+            {lastResults[0].match === false && (
+              <span className="text-[10px] font-bold text-dragon-yellow">
+                ETIQUETA ENVIADA A IMPRIMIR
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Panel de estado */}
       <div className="px-4 py-3 border-t border-dragon-border bg-dragon-surface shrink-0">

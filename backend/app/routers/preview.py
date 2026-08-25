@@ -103,6 +103,8 @@ async def preview_stream(ws: WebSocket):
 
     engine = get_engine()
     await ws.accept()
+    # estado inicial al conectar (para retomar un motor ya leído sin perderlo)
+    await ws.send_json(engine._snapshot())
     try:
         while True:
             data = await ws.receive_json()

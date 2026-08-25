@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import axios from 'axios'
 import API_BASE from '../config.js'
 
 export default function ReportTable({ sessions, onRefresh, onSelect, refreshing }) {
@@ -6,6 +7,29 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
   const [matchFilter, setMatchFilter] = useState('all')
   const [detailItem, setDetailItem] = useState(null)
   const [enlargeImage, setEnlargeImage] = useState(null)
+
+  const handleReprint = async (s, e) => {
+    e.stopPropagation()
+    const motor = s.motor_text || s.ocr_text || ''
+    if (!motor) return
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
+        motor_text: motor, barcode_text: s.barcode_text || motor,
+      }, { responseType: 'blob', timeout: 15000 })
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+      const iframe = document.createElement('iframe')
+      iframe.style.position = 'fixed'
+      iframe.style.right = '0'
+      iframe.style.bottom = '0'
+      iframe.style.width = '0'
+      iframe.style.height = '0'
+      iframe.style.border = '0'
+      iframe.src = url
+      document.body.appendChild(iframe)
+      iframe.onload = () => { try { iframe.contentWindow.focus(); iframe.contentWindow.print() } catch { /* ignore */ } }
+      setTimeout(() => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); window.URL.revokeObjectURL(url) }, 60000)
+    } catch { /* ignore */ }
+  }
 
   const filtered = useMemo(() => {
     let list = sessions
@@ -237,6 +261,14 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
                         </div>
                       ) : (
                         <span className="text-dragon-gray3">-</span>
+                      )}
+                      {s.match_result === false && (
+                        <button
+                          onClick={(e) => handleReprint(s, e)}
+                          className="mt-1 px-2 py-0.5 rounded text-[8px] font-bold tracking-wider bg-dragon-yellow/15 text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-yellow/25"
+                        >
+                          REIMPRIMIR
+                        </button>
                       )}
                     </td>
                   </tr>
