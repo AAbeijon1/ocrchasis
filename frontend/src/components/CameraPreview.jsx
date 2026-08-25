@@ -231,15 +231,29 @@ export default function CameraPreview({ onClose }) {
         motor_text: state.motor_text, barcode_text: state.barcode_text || state.motor_text,
       }, { responseType: 'blob', timeout: 15000 })
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `etiqueta_${state.motor_text.replace(/\s/g, '_').replace(/\//g, '_')}.pdf`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      window.URL.revokeObjectURL(url)
+      const win = window.open(url, '_blank')
+      if (win) {
+        win.onload = () => { try { win.focus(); win.print() } catch { /* ignore */ } }
+      } else {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `etiqueta_${state.motor_text.replace(/\s/g, '_').replace(/\//g, '_')}.pdf`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        window.URL.revokeObjectURL(url)
+      }
     } catch { /* ignore */ }
   }, [state])
+
+  // Impresión automática al coincidir (do_print = true)
+  const printedRef = useRef(null)
+  useEffect(() => {
+    if (state?.do_print && state?.session_id && printedRef.current !== state.session_id) {
+      printedRef.current = state.session_id
+      handlePrint()
+    }
+  }, [state, handlePrint])
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">

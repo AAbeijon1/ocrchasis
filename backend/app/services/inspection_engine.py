@@ -241,12 +241,11 @@ class InspectionEngine:
             self._cooldown_until = time.time() + COOLDOWN_SEC
 
     def _persist(self, similarity):
-        """Guarda imágenes, registros y sesión cuando el resultado es OK (match)."""
-        if not self.match:
+        """Guarda imágenes, registros y sesión (match OK o NG). Activa impresión si coincide."""
+        if not (self.motor_text and self.barcode_text):
             return
         try:
             import uuid
-            import json
             from pathlib import Path
             from datetime import datetime, timezone
 
@@ -254,13 +253,11 @@ class InspectionEngine:
             from app.database import SessionLocal
             from app.models import InspectionRecord, ValidationSession
             from app.services.router_helpers import build_image_url
-            from app.schemas import DetectionResult, BoundingBox
 
             record_id = str(uuid.uuid4())
             out_dir = Path(OUTPUT_DIR) / record_id
             out_dir.mkdir(parents=True, exist_ok=True)
 
-            # motor
             if self._motor_img is not None:
                 cv2.imwrite(str(out_dir / "motor.jpg"), self._motor_img)
             if self._etiqueta_img is not None:
@@ -297,7 +294,8 @@ class InspectionEngine:
                 self.session_id = session.id
                 self.motor_image_url = build_image_url(str(out_dir / "motor.jpg"))
                 self.etiqueta_image_url = build_image_url(str(out_dir / "etiqueta.jpg"))
-                self._do_print = True
+                # imprimir automáticamente solo cuando coincide
+                self._do_print = bool(self.match)
             finally:
                 db.close()
         except Exception as e:
