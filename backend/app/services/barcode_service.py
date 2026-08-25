@@ -14,15 +14,23 @@ _ESCALAS = (2.0, 3.0)
 
 
 def leer_barcode(frame: np.ndarray, timeout: float = 2.0) -> str | None:
-    """Decodifica un código de barras en el frame completo (multiescala)."""
+    """Decodifica un código de barras en el frame completo (multiescala).
+
+    Prefiere códigos alfanuméricos (Code128/39/93/CODABAR) — el número de serie del
+    motor tiene letras y solo puede ir en esos, no en EAN/UPC numéricos. Si no hay
+    serial, devuelve el primer barcode (EAN) que encuentre.
+    """
     deadline = time.perf_counter() + timeout
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+    def _scan(proc):
+        return _decodificar_prefer_serial(proc)
 
     # 1) Preprocesamientos a 1x (solo lineales, rápido)
     for proc in _preprocesar(gray):
         if time.perf_counter() > deadline:
             return None
-        res = _decodificar(proc, _SYMBOLS_LINEAR)
+        res = _scan(proc)
         if res:
             return res
 
@@ -36,7 +44,7 @@ def leer_barcode(frame: np.ndarray, timeout: float = 2.0) -> str | None:
         for escala in _ESCALAS:
             if time.perf_counter() > deadline:
                 return None
-            res = _decodificar(_redimensionar(proc, escala), _SYMBOLS_LINEAR)
+            res = _scan(_redimensionar(proc, escala))
             if res:
                 return res
 
@@ -116,6 +124,24 @@ def _preprocesar(gray):
 
     _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     yield otsu
+
+
+_SERIAL_SYMBOLS = [ZBarSymbol.CODE128, ZBarSymbol.CODE39, ZBarSymbol.CODE93, ZBarSymbol.CODABAR]
+
+
+def _decodificar_prefer_serial(imagen):
+    """Decodifica y devuelve un código alfanumérico (Code128/39/93/CODABAR) si existe,
+    si no el primero que encuentre."""
+    try:
+        res = decode(imagen, symbols=_SYMBOLS_LINEAR)
+        if res:
+            for r in res:
+                if r.type in _SERIAL_SYMBOLS:
+                    return r.data.decode("utf-8", errors="replace")
+            return res[0].data.decode("utf-8", errors="replace")
+    except cv2.error:
+        pass
+    return None
 
 
 def _decodificar(imagen, symbols=_SYMBOLS_LINEAR):
