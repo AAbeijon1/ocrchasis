@@ -18,7 +18,11 @@ def _get_model() -> YOLO:
 
 def detect(image: np.ndarray, class_conf: dict[str, float] | None = None) -> list[BoundingBox]:
     model = _get_model()
-    results = model(image, conf=DETECTION_CONFIDENCE, verbose=False)
+    # el conf del modelo debe ser el mínimo de los umbrales pedidos (si se bajan)
+    model_conf = DETECTION_CONFIDENCE
+    if class_conf:
+        model_conf = min(DETECTION_CONFIDENCE, *class_conf.values())
+    results = model(image, conf=model_conf, verbose=False)
     bboxes = []
     if results and results[0].boxes is not None:
         r = results[0]

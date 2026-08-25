@@ -121,7 +121,7 @@ export default function CameraPreview({ onClose }) {
   }, [])
 
   // copia del frame actual a dispSrc para mostrar (el MISMO que se analiza)
-  const mirrorToDisplay = useCallback(() => {
+  const mirrorDisplay = useCallback(() => {
     const src = dispSrcRef.current
     const video = videoRef.current
     if (src && video && video.videoWidth) {
@@ -223,6 +223,13 @@ export default function CameraPreview({ onClose }) {
   const busy = phase === 'OCR_MOTOR' || phase === 'OCR_ETIQUETA'
   const match = state?.match
   const color = match === true ? DRAGON_GREEN : match === false ? DRAGON_RED : DRAGON_YELLOW
+  // color del mensaje grande según lo que está pasando
+  const msgColor =
+    match === true ? DRAGON_GREEN
+    : match === false ? DRAGON_RED
+    : phase === 'OCR_MOTOR' || phase === 'OCR_ETIQUETA' ? DRAGON_YELLOW
+    : (state?.step === 'ETIQUETA') ? DRAGON_YELLOW
+    : DRAGON_GREEN
 
   const handlePrint = useCallback(async () => {
     if (!state?.motor_text) return
@@ -231,18 +238,23 @@ export default function CameraPreview({ onClose }) {
         motor_text: state.motor_text, barcode_text: state.barcode_text || state.motor_text,
       }, { responseType: 'blob', timeout: 15000 })
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const win = window.open(url, '_blank')
-      if (win) {
-        win.onload = () => { try { win.focus(); win.print() } catch { /* ignore */ } }
-      } else {
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `etiqueta_${state.motor_text.replace(/\s/g, '_').replace(/\//g, '_')}.pdf`
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        window.URL.revokeObjectURL(url)
+      // iframe oculto para impresión automática (evita popup blocker)
+      const iframe = document.createElement('iframe')
+      iframe.style.position = 'fixed'
+      iframe.style.right = '0'
+      iframe.style.bottom = '0'
+      iframe.style.width = '0'
+      iframe.style.height = '0'
+      iframe.style.border = '0'
+      iframe.src = url
+      document.body.appendChild(iframe)
+      iframe.onload = () => {
+        try { iframe.contentWindow.focus(); iframe.contentWindow.print() } catch { /* ignore */ }
       }
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe)
+        window.URL.revokeObjectURL(url)
+      }, 60000)
     } catch { /* ignore */ }
   }, [state])
 
@@ -271,6 +283,17 @@ export default function CameraPreview({ onClose }) {
         <video ref={videoRef} autoPlay muted playsInline className="hidden" />
         <canvas ref={displayCanvasRef} className="w-full h-full" />
 
+        {/* Mensaje principal GRANDE y central */}
+        {ready && !error && state?.message && (
+          <div className="absolute inset-x-0 bottom-24 flex justify-center px-4 pointer-events-none">
+            <div className="px-6 py-3 rounded-xl border-2 bg-black/85 text-center shadow-2xl max-w-[92%]" style={{ borderColor: msgColor }}>
+              <div className="text-2xl font-black tracking-widest" style={{ color: msgColor }}>
+                {state.message}
+              </div>
+            </div>
+          </div>
+        )}
+
         {!ready && !error && (
           <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
             INICIANDO CAMARA...
@@ -294,28 +317,24 @@ export default function CameraPreview({ onClose }) {
 
       {/* Panel de estado */}
       <div className="px-4 py-3 border-t border-dragon-border bg-dragon-surface shrink-0">
-        <div className="text-[11px] font-bold tracking-wider mb-2" style={{ color }}>
-          {state?.message || 'Esperando...'}
-        </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-dragon-gray2 tracking-wider">
-          <span>MOTOR: <span className="text-dragon-green">{state?.motor_text || '—'}</span></span>
-          <span>ETIQUETA: <span className="text-dragon-green">{state?.barcode_text || state?.etiqueta_text || '—'}</span></span>
+        <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-dragon-gray2 tracking-wider">
+          <span>
+            PASO: <span className="font-bold" style={{ color: state?.step === 'ETIQUETA' ? DRAGON_YELLOW : DRAGON_GREEN }}>
+              {state?.step === 'ETIQUETA' ? 'ETIQUETA' : 'MOTOR'}
+            </span>
+          </span>
+          <span>CHASIS: <span className="font-bold text-dragon-green">{state?.motor_text || '—'}</span></span>
+          <span>ETIQUETA: <span className="font-bold text-dragon-green">{state?.barcode_text || '—'}</span></span>
           {state?.match !== undefined && state?.match !== null && (
-            <span style={{ color: state.match ? DRAGON_GREEN : DRAGON_RED }}>
+            <span className="font-bold" style={{ color: state.match ? DRAGON_GREEN : DRAGON_RED }}>
               {state.match ? 'COINCIDE' : 'NO COINCIDE'}
             </span>
           )}
-          <span>FASE: <span className="text-dragon-gray">{phase}</span></span>
           {state?.session_id && (
-            <span className="text-dragon-green">SESION GUARDADA</span>
+            <span className="font-bold text-dragon-green">SESION GUARDADA</span>
           )}
         </div>
         <div className="mt-2 flex gap-2">
-          {match === true && (
-            <button onClick={handlePrint} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
-              IMPRIMIR ETIQUETA
-            </button>
-          )}
           <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
             REINICIAR
           </button>

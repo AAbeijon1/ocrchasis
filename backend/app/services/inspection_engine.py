@@ -16,14 +16,14 @@ import cv2
 import numpy as np
 
 from app.config import (
-    DETECTION_CONFIDENCE,
+    MOTOR_CONFIDENCE,
     MOTOR_CONFIRM_FRAMES,
     ETIQUETA_CONFIRM_FRAMES,
     ETIQUETA_CONFIDENCE,
     COOLDOWN_SEC,
 )
 
-_MOTOR_CONF = {"nmotor": DETECTION_CONFIDENCE}
+_MOTOR_CONF = {"nmotor": MOTOR_CONFIDENCE}
 _ETIQUETA_CONF = {"netiqueta": ETIQUETA_CONFIDENCE}
 
 
@@ -48,6 +48,7 @@ class InspectionEngine:
         self._do_print = False
         # Estado expuesto al cliente
         self.message = "Esperando el MOTOR..."
+        self.step = "MOTOR"
         self.motor_text = ""
         self.etiqueta_text = ""
         self.barcode_text = ""
@@ -73,6 +74,7 @@ class InspectionEngine:
         return {
             "phase": self._phase,
             "message": self.message,
+            "step": self.step,
             "state": self._phase,
             "motor_text": self.motor_text,
             "etiqueta_text": self.etiqueta_text,
@@ -99,6 +101,7 @@ class InspectionEngine:
                 self._set_phase("DETECTING_MOTOR")
                 self._cooldown_until = 0.0
                 self.message = "DETECTANDO MOTOR..."
+                self.step = "MOTOR"
                 self.boxes = []
                 # limpiar resultado previo para la próxima pieza
                 self._motor_img = None
@@ -117,7 +120,8 @@ class InspectionEngine:
             elif self._phase == "MOTOR_READ":
                 # Esperamos a que la cámara muestre la etiqueta en el siguiente frame
                 self._set_phase("DETECTING_ETIQUETA")
-                self.message = "DETECTANDO ETIQUETA..."
+                self.step = "ETIQUETA"
+                self.message = "MOTOR OK · AHORA DETECTANDO LA ETIQUETA..."
                 self._detect(frame, "netiqueta", _ETIQUETA_CONF, "ETIQUETA", "OCR_ETIQUETA")
             elif self._phase == "DETECTING_ETIQUETA":
                 self._detect(frame, "netiqueta", _ETIQUETA_CONF, "ETIQUETA", "OCR_ETIQUETA")
@@ -210,13 +214,14 @@ class InspectionEngine:
 
         with self._lock:
             if not barcode:
-                self.message = "NO SE LEYO LA ETIQUETA (SIN BARCODE) - REENCUADRE"
+                self.message = "ETIQUETA CONFIRMADA POR BARCODE... SIN LECTURA, REENCUADRE"
                 self._set_phase("DETECTING_ETIQUETA")
                 self.boxes = []
                 return
 
             self.barcode_text = barcode
             self._etiqueta_img = frame
+            self.message = f"ETIQUETA OK (BARCODE {barcode})"
             motor = self.motor_text
             similarity = None
             if motor:
@@ -266,13 +271,16 @@ class InspectionEngine:
             now = datetime.now(timezone.utc)
             db = SessionLocal()
             try:
+                session_id = str(uuid.uuid4())
+                # source único por evento para que el reporte no agrupe todas las "camara" juntas
+                src = f"camara_{session_id[:8]}"
                 motor_record = InspectionRecord(
-                    id=str(uuid.uuid4()), timestamp=now, source="camara",
+                    id=str(uuid.uuid4()), timestamp=now, source=src,
                     image_path=str(out_dir / "motor.jpg"),
                     chasis_text=self.motor_text, match_status=self.match,
                 )
                 etiqueta_record = InspectionRecord(
-                    id=str(uuid.uuid4()), timestamp=now, source="camara",
+                    id=str(uuid.uuid4()), timestamp=now, source=src,
                     image_path=str(out_dir / "etiqueta.jpg"),
                     label_text=self.barcode_text, barcode_text=self.barcode_text,
                     judged_text=self.barcode_text, match_status=self.match,
@@ -281,7 +289,7 @@ class InspectionEngine:
                 db.add(etiqueta_record)
                 db.flush()
                 session = ValidationSession(
-                    id=str(uuid.uuid4()), timestamp=now, source="camara",
+                    id=session_id, timestamp=now, source=src,
                     label_id=etiqueta_record.id, motor_id=motor_record.id,
                     barcode_text=self.barcode_text, judged_text=self.barcode_text,
                     ocr_text=self.barcode_text, motor_text=self.motor_text,
@@ -294,8 +302,8 @@ class InspectionEngine:
                 self.session_id = session.id
                 self.motor_image_url = build_image_url(str(out_dir / "motor.jpg"))
                 self.etiqueta_image_url = build_image_url(str(out_dir / "etiqueta.jpg"))
-                # imprimir automáticamente solo cuando coincide
-                self._do_print = bool(self.match)
+                # imprimir automáticamente SOLO cuando no coincide (NG)
+                self._do_print = (self.match is False)
             finally:
                 db.close()
         except Exception as e:
