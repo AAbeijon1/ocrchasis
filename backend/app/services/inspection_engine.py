@@ -42,6 +42,10 @@ class InspectionEngine:
         self._cooldown_until = 0.0
         self._busy = False
         self._phase_start = time.time()
+        self._motor_img = None
+        self._etiqueta_img = None
+        self._saved_session_id = None
+        self._do_print = False
         # Estado expuesto al cliente
         self.message = "Esperando el MOTOR..."
         self.motor_text = ""
@@ -50,6 +54,9 @@ class InspectionEngine:
         self.match = None
         self.boxes = []
         self.timings = {}
+        self.session_id = None
+        self.motor_image_url = None
+        self.etiqueta_image_url = None
 
     # Reset()
 
@@ -73,6 +80,10 @@ class InspectionEngine:
             "match": self.match,
             "boxes": self.boxes,
             "timings": self.timings,
+            "session_id": self.session_id,
+            "motor_image_url": self.motor_image_url,
+            "etiqueta_image_url": self.etiqueta_image_url,
+            "do_print": self._do_print,
         }
 
     # --------------------------------------------------------------- submit
@@ -89,6 +100,17 @@ class InspectionEngine:
                 self._cooldown_until = 0.0
                 self.message = "DETECTANDO MOTOR..."
                 self.boxes = []
+                # limpiar resultado previo para la próxima pieza
+                self._motor_img = None
+                self._etiqueta_img = None
+                self.motor_text = ""
+                self.etiqueta_text = ""
+                self.barcode_text = ""
+                self.match = None
+                self.session_id = None
+                self.motor_image_url = None
+                self.etiqueta_image_url = None
+                self._do_print = False
 
             if self._phase == "DETECTING_MOTOR":
                 self._detect(frame, "nmotor", _MOTOR_CONF, "MOTOR", "OCR_MOTOR")
@@ -169,6 +191,7 @@ class InspectionEngine:
 
         with self._lock:
             if motor_text:
+                self._motor_img = frame
                 self.motor_text = motor_text
                 self.message = f"NUMERO DE CHASIS: {motor_text}"
                 self._set_phase("MOTOR_READ")
@@ -193,7 +216,9 @@ class InspectionEngine:
                 return
 
             self.barcode_text = barcode
+            self._etiqueta_img = frame
             motor = self.motor_text
+            similarity = None
             if motor:
                 a = barcode.replace(" ", "").replace("\t", "").upper()
                 b = motor.replace(" ", "").replace("\t", "").upper()
@@ -201,6 +226,7 @@ class InspectionEngine:
                     from difflib import SequenceMatcher
                     ratio = SequenceMatcher(None, a, b).ratio()
                     self.match = ratio >= 0.85
+                    similarity = round(ratio, 4)
                     self.message = f"COINCIDE ✓ {barcode}" if self.match else f"NO COINCIDE ✗ ({barcode} vs {motor})"
                 else:
                     self.match = None
@@ -209,8 +235,74 @@ class InspectionEngine:
                 self.match = None
                 self.message = f"BARCODE: {barcode}"
 
+            self._persist(similarity)
+
             self._set_phase("RESULT")
             self._cooldown_until = time.time() + COOLDOWN_SEC
+
+    def _persist(self, similarity):
+        """Guarda imágenes, registros y sesión cuando el resultado es OK (match)."""
+        if not self.match:
+            return
+        try:
+            import uuid
+            import json
+            from pathlib import Path
+            from datetime import datetime, timezone
+
+            from app.config import OUTPUT_DIR
+            from app.database import SessionLocal
+            from app.models import InspectionRecord, ValidationSession
+            from app.services.router_helpers import build_image_url
+            from app.schemas import DetectionResult, BoundingBox
+
+            record_id = str(uuid.uuid4())
+            out_dir = Path(OUTPUT_DIR) / record_id
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            # motor
+            if self._motor_img is not None:
+                cv2.imwrite(str(out_dir / "motor.jpg"), self._motor_img)
+            if self._etiqueta_img is not None:
+                cv2.imwrite(str(out_dir / "etiqueta.jpg"), self._etiqueta_img)
+
+            now = datetime.now(timezone.utc)
+            db = SessionLocal()
+            try:
+                motor_record = InspectionRecord(
+                    id=str(uuid.uuid4()), timestamp=now, source="camara",
+                    image_path=str(out_dir / "motor.jpg"),
+                    chasis_text=self.motor_text, match_status=self.match,
+                )
+                etiqueta_record = InspectionRecord(
+                    id=str(uuid.uuid4()), timestamp=now, source="camara",
+                    image_path=str(out_dir / "etiqueta.jpg"),
+                    label_text=self.barcode_text, barcode_text=self.barcode_text,
+                    judged_text=self.barcode_text, match_status=self.match,
+                )
+                db.add(motor_record)
+                db.add(etiqueta_record)
+                db.flush()
+                session = ValidationSession(
+                    id=str(uuid.uuid4()), timestamp=now, source="camara",
+                    label_id=etiqueta_record.id, motor_id=motor_record.id,
+                    barcode_text=self.barcode_text, judged_text=self.barcode_text,
+                    ocr_text=self.barcode_text, motor_text=self.motor_text,
+                    match_result=self.match, similarity=similarity,
+                    label_image_url=build_image_url(str(out_dir / "etiqueta.jpg")),
+                    motor_image_url=build_image_url(str(out_dir / "motor.jpg")),
+                )
+                db.add(session)
+                db.commit()
+                self.session_id = session.id
+                self.motor_image_url = build_image_url(str(out_dir / "motor.jpg"))
+                self.etiqueta_image_url = build_image_url(str(out_dir / "etiqueta.jpg"))
+                self._do_print = True
+            finally:
+                db.close()
+        except Exception as e:
+            import logging
+            logging.getLogger("motor-inspection").warning(f"RT persist failed: {e}")
 
     # --------------------------------------------------------------- util
     @staticmethod

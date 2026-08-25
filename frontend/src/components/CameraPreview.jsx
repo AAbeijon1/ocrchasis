@@ -224,6 +224,23 @@ export default function CameraPreview({ onClose }) {
   const match = state?.match
   const color = match === true ? DRAGON_GREEN : match === false ? DRAGON_RED : DRAGON_YELLOW
 
+  const handlePrint = useCallback(async () => {
+    if (!state?.motor_text) return
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
+        motor_text: state.motor_text, barcode_text: state.barcode_text || state.motor_text,
+      }, { responseType: 'blob', timeout: 15000 })
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `etiqueta_${state.motor_text.replace(/\s/g, '_').replace(/\//g, '_')}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      window.URL.revokeObjectURL(url)
+    } catch { /* ignore */ }
+  }, [state])
+
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
       <div className="flex items-center justify-between px-4 h-14 border-b border-dragon-border bg-dragon-surface shrink-0">
@@ -275,8 +292,16 @@ export default function CameraPreview({ onClose }) {
             </span>
           )}
           <span>FASE: <span className="text-dragon-gray">{phase}</span></span>
+          {state?.session_id && (
+            <span className="text-dragon-green">SESION GUARDADA</span>
+          )}
         </div>
         <div className="mt-2 flex gap-2">
+          {match === true && (
+            <button onClick={handlePrint} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
+              IMPRIMIR ETIQUETA
+            </button>
+          )}
           <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
             REINICIAR
           </button>
