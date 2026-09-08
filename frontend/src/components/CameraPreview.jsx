@@ -130,48 +130,20 @@ export default function CameraPreview({ onClose }) {
         const dw = src ? src.width : 0
         const dh = src ? src.height : 0
         if (src && dw > 0 && dh > 0) {
-          const { w: sw, h: sh } = sendDimsRef.current
-          const det = detectionsRef.current[0]
-          const isMotor = det ? det.label !== 'netiqueta' : true
+          const scale = Math.min(cw / dw, ch / dh)
+          const vw = dw * scale
+          const vh = dh * scale
+          const dx = (cw - vw) / 2
+          const dy = (ch - vh) / 2
+          ctx.drawImage(src, dx, dy, vw, vh)
 
-          // Zoom centrado en la detección (si hay): se ve grande lo que se escanea
-          if (det) {
-            const sx = Math.max(0, det.x1 / sw * dw)
-            const sy = Math.max(0, det.y1 / sh * dh)
-            const sx2 = Math.min(dw, det.x2 / sw * dw)
-            const sy2 = Math.min(dh, det.y2 / sh * dh)
-            const swp = Math.max(1, sx2 - sx)
-            const shp = Math.max(1, sy2 - sy)
-            // marco un poco más amplio para dar contexto al foco
-            const padX = swp * 0.25
-            const padY = shp * 0.25
-            const zx = Math.max(0, sx - padX)
-            const zy = Math.max(0, sy - padY)
-            const zw = Math.min(dw - zx, swp + padX * 2)
-            const zh = Math.min(dh - zy, shp + padY * 2)
-            const scale = Math.max(cw / zw, ch / zh)
-            const vw = zw * scale
-            const vh = zh * scale
-            const dx = (cw - vw) / 2
-            const dy = (ch - vh) / 2
-            // drawImage con source rect (9 args) — recorta y amplía la zona del foco
-            ctx.drawImage(src, zx, zy, zw, zh, dx, dy, vw, vh)
-            drawBox(ctx, dx + (sx - zx) * scale, dy + (sy - zy) * scale,
-                    (sx2 - sx) * scale, (sy2 - sy) * scale, det.confidence, scale, isMotor)
-          } else {
-            const scale = Math.min(cw / dw, ch / dh)
-            const vw = dw * scale
-            const vh = dh * scale
-            const dx = (cw - vw) / 2
-            const dy = (ch - vh) / 2
-            ctx.drawImage(src, dx, dy, vw, vh)
-            for (const d of detectionsRef.current) {
-              const bx = (d.x1 / sw) * vw + dx
-              const by = (d.y1 / sh) * vh + dy
-              const bw = ((d.x2 - d.x1) / sw) * vw
-              const bh = ((d.y2 - d.y1) / sh) * vh
-              drawBox(ctx, bx, by, bw, bh, d.confidence, scale, d.label !== 'netiqueta')
-            }
+          const { w: sw, h: sh } = sendDimsRef.current
+          for (const d of detectionsRef.current) {
+            const bx = (d.x1 / sw) * vw + dx
+            const by = (d.y1 / sh) * vh + dy
+            const bw = ((d.x2 - d.x1) / sw) * vw
+            const bh = ((d.y2 - d.y1) / sh) * vh
+            drawBox(ctx, bx, by, bw, bh, d.confidence, scale, d.label !== 'netiqueta')
           }
         }
       }

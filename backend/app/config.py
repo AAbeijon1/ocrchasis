@@ -29,6 +29,6 @@ PORT = int(os.getenv("PORT", "8000"))
 # Motor de inspección en tiempo real
 MOTOR_CONFIDENCE = float(os.getenv("MOTOR_CONFIDENCE", "0.15"))
 MOTOR_CONFIRM_FRAMES = int(os.getenv("MOTOR_CONFIRM_FRAMES", "1"))
-ETIQUETA_CONFIRM_FRAMES = int(os.getenv("ETIQUETA_CONFIRM_FRAMES", "4"))
+ETIQUETA_CONFIRM_FRAMES = int(os.getenv("ETIQUETA_CONFIRM_FRAMES", "1"))
 ETIQUETA_CONFIDENCE = float(os.getenv("ETIQUETA_CONFIDENCE", "0.15"))
 COOLDOWN_SEC = float(os.getenv("COOLDOWN_SEC", "2.0"))
