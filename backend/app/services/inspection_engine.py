@@ -94,6 +94,18 @@ class InspectionEngine:
             if self._busy:
                 return self._snapshot()
 
+            # Si quedamos en OCR_* sin estar ocupados (el thread del OCR murió por
+            # excepción o se perdió), volvemos a un estado manejable en vez de
+            # quedarnos colgados en "PROCESANDO..." para siempre.
+            if self._phase == "OCR_MOTOR":
+                self._set_phase("DETECTING_MOTOR")
+                self.message = "NO SE LEYO EL MOTOR - REENCUADRE"
+                self.boxes = []
+            elif self._phase == "OCR_ETIQUETA":
+                self._set_phase("DETECTING_ETIQUETA")
+                self.message = "NO SE LEYO LA ETIQUETA - REENCUADRE"
+                self.boxes = []
+
             now = time.time()
             if self._phase == "RESULT" or self._phase == "COOLDOWN":
                 if now < self._cooldown_until:
@@ -179,8 +191,15 @@ class InspectionEngine:
             else:
                 self._ocr_etiqueta(bbox)
         except Exception:
-            # si falla, volver a detectar sin tumbar el motor
-            pass
+            # Si el OCR falla, volver a detectar con mensaje claro (nunca quedarse colgado)
+            with self._lock:
+                if label_es == "MOTOR":
+                    self.message = "NO SE LEYO EL MOTOR - REENCUADRE"
+                    self._set_phase("DETECTING_MOTOR")
+                else:
+                    self.message = "NO SE LEYO LA ETIQUETA - REENCUADRE"
+                    self._set_phase("DETECTING_ETIQUETA")
+                self.boxes = []
         finally:
             with self._lock:
                 self._busy = False

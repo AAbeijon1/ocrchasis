@@ -57,7 +57,7 @@ def _prepare_crop(frame, bbox):
     return _image_to_data_url(buf.tobytes())
 
 
-def _call_model(system_prompt, user_text, data_url, max_tokens=64, retries=3):
+def _call_model(system_prompt, user_text, data_url, max_tokens=64, retries=3, timeout=45.0):
     payload = {
         "model": OPENROUTER_MODEL,
         "messages": [
@@ -76,7 +76,7 @@ def _call_model(system_prompt, user_text, data_url, max_tokens=64, retries=3):
     last_exc = None
     for attempt in range(retries):
         try:
-            with httpx.Client(timeout=120) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.post(
                     f"{OPENROUTER_BASE_URL}/chat/completions",
                     headers={
