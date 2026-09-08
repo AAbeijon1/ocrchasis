@@ -46,9 +46,13 @@ def _prepare_crop(frame, bbox):
     crop = frame[cy1:cy2, cx1:cx2].copy()
     cv2.rectangle(crop, (x1 - cx1, y1 - cy1), (x2 - cx1, y2 - cy1), (0, 255, 0), 3)
     ch, cw = crop.shape[:2]
-    scale = 1280 / max(ch, cw) if max(ch, cw) > 1280 else 1.0
-    if scale < 1.0:
-        crop = cv2.resize(crop, (int(cw * scale), int(ch * scale)))
+    # Escalar SIEMPRE a lado mayor ~1280: si el ROI viene chico (frame a 640px y
+    # el número grabado ocupa pocos px), lo ampliamos para que el LLM lo lea bien.
+    target = 1280
+    scale = target / max(cw, ch) if max(cw, ch) > 0 else 1.0
+    if scale != 1.0:
+        crop = cv2.resize(crop, (max(1, int(cw * scale)), max(1, int(ch * scale))),
+                          interpolation=cv2.INTER_CUBIC)
     _, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])
     return _image_to_data_url(buf.tobytes())
 

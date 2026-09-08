@@ -130,20 +130,48 @@ export default function CameraPreview({ onClose }) {
         const dw = src ? src.width : 0
         const dh = src ? src.height : 0
         if (src && dw > 0 && dh > 0) {
-          const scale = Math.min(cw / dw, ch / dh)
-          const vw = dw * scale
-          const vh = dh * scale
-          const dx = (cw - vw) / 2
-          const dy = (ch - vh) / 2
-          ctx.drawImage(src, dx, dy, vw, vh)
-
           const { w: sw, h: sh } = sendDimsRef.current
-          for (const d of detectionsRef.current) {
-            const bx = (d.x1 / sw) * vw + dx
-            const by = (d.y1 / sh) * vh + dy
-            const bw = ((d.x2 - d.x1) / sw) * vw
-            const bh = ((d.y2 - d.y1) / sh) * vh
-            drawBox(ctx, bx, by, bw, bh, d.confidence, scale, d.label !== 'netiqueta')
+          const det = detectionsRef.current[0]
+          const isMotor = det ? det.label !== 'netiqueta' : true
+
+          // Zoom centrado en la detección (si hay): se ve grande lo que se escanea
+          if (det) {
+            const sx = Math.max(0, det.x1 / sw * dw)
+            const sy = Math.max(0, det.y1 / sh * dh)
+            const sx2 = Math.min(dw, det.x2 / sw * dw)
+            const sy2 = Math.min(dh, det.y2 / sh * dh)
+            const swp = Math.max(1, sx2 - sx)
+            const shp = Math.max(1, sy2 - sy)
+            // marco un poco más amplio para dar contexto al foco
+            const padX = swp * 0.25
+            const padY = shp * 0.25
+            const zx = Math.max(0, sx - padX)
+            const zy = Math.max(0, sy - padY)
+            const zw = Math.min(dw - zx, swp + padX * 2)
+            const zh = Math.min(dh - zy, shp + padY * 2)
+            const scale = Math.max(cw / zw, ch / zh)
+            const vw = zw * scale
+            const vh = zh * scale
+            const dx = (cw - vw) / 2
+            const dy = (ch - vh) / 2
+            // drawImage con source rect (9 args) — recorta y amplía la zona del foco
+            ctx.drawImage(src, zx, zy, zw, zh, dx, dy, vw, vh)
+            drawBox(ctx, dx + (sx - zx) * scale, dy + (sy - zy) * scale,
+                    (sx2 - sx) * scale, (sy2 - sy) * scale, det.confidence, scale, isMotor)
+          } else {
+            const scale = Math.min(cw / dw, ch / dh)
+            const vw = dw * scale
+            const vh = dh * scale
+            const dx = (cw - vw) / 2
+            const dy = (ch - vh) / 2
+            ctx.drawImage(src, dx, dy, vw, vh)
+            for (const d of detectionsRef.current) {
+              const bx = (d.x1 / sw) * vw + dx
+              const by = (d.y1 / sh) * vh + dy
+              const bw = ((d.x2 - d.x1) / sw) * vw
+              const bh = ((d.y2 - d.y1) / sh) * vh
+              drawBox(ctx, bx, by, bw, bh, d.confidence, scale, d.label !== 'netiqueta')
+            }
           }
         }
       }
@@ -322,12 +350,12 @@ export default function CameraPreview({ onClose }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
-      <div className="flex items-center justify-between px-4 h-14 border-b border-dragon-border bg-dragon-surface shrink-0">
-        <span className="text-dragon-green text-sm font-bold tracking-[0.2em]">INSPECCION EN VIVO</span>
-        <span className={`text-[10px] tracking-wider ${wsState === 'open' ? 'text-dragon-green' : 'text-dragon-red'}`}>
+      <div className="flex items-center justify-between gap-3 px-3 sm:px-4 h-14 border-b border-dragon-border bg-dragon-surface shrink-0">
+        <span className="text-dragon-green text-xs sm:text-sm font-bold tracking-[0.2em] whitespace-nowrap">INSPECCION EN VIVO</span>
+        <span className={`text-[10px] tracking-wider truncate min-w-0 ${wsState === 'open' ? 'text-dragon-green' : 'text-dragon-red'}`}>
           {wsState === 'open' ? (busy ? 'PROCESANDO...' : phase) : 'CONECTANDO DETECTOR...'}
         </span>
-        <button onClick={onClose} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2">
+        <button onClick={onClose} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2 shrink-0">
           CERRAR
         </button>
       </div>
@@ -378,11 +406,12 @@ export default function CameraPreview({ onClose }) {
           </button>
         </div>
 
-        {/* Panel lateral: historial + reimprimir */}
+        {/* Panel lateral: historial + reimprimir (overlay en pantallas chicas) */}
         {showHistory && (
-          <div className="w-[300px] shrink-0 border-l border-dragon-border bg-dragon-surface flex flex-col min-h-0">
-            <div className="px-3 py-2 text-[10px] text-dragon-gray2 uppercase tracking-[0.2em] border-b border-dragon-border shrink-0">
-              HISTORIAL
+          <div className="w-[300px] shrink-0 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-20 max-md:w-[260px] max-md:shadow-2xl border-l border-dragon-border bg-dragon-surface flex flex-col min-h-0">
+            <div className="px-3 py-2 text-[10px] text-dragon-gray2 uppercase tracking-[0.2em] border-b border-dragon-border shrink-0 flex items-center justify-between">
+              <span>HISTORIAL</span>
+              <button onClick={() => setShowHistory(false)} className="md:hidden h-6 w-6 flex items-center justify-center rounded text-dragon-gray3 hover:text-dragon-fg">&times;</button>
             </div>
             <div className="flex-1 overflow-auto p-2">
               {history.length === 0 ? (
@@ -443,15 +472,15 @@ export default function CameraPreview({ onClose }) {
         )}
         <div className="flex-1" />
         {lastResults[0] && (
-          <div className="flex items-center gap-3 text-[12px]">
-            <span className="font-bold" style={{ color: lastResults[0].match ? DRAGON_GREEN : DRAGON_RED }}>
+          <div className="flex items-center gap-2.5 sm:gap-3 text-[11px] sm:text-[12px] min-w-0">
+            <span className="font-bold shrink-0" style={{ color: lastResults[0].match ? DRAGON_GREEN : DRAGON_RED }}>
               {lastResults[0].match ? 'OK' : 'NG'}
             </span>
-            <span className="font-mono text-dragon-green">{lastResults[0].motor}</span>
-            <span className="text-dragon-gray2">&rarr;</span>
-            <span className="font-mono text-dragon-yellow">{lastResults[0].etiqueta}</span>
+            <span className="font-mono text-dragon-green truncate max-w-[30vw] sm:max-w-none">{lastResults[0].motor}</span>
+            <span className="text-dragon-gray2 shrink-0 hidden sm:inline">&rarr;</span>
+            <span className="font-mono text-dragon-yellow truncate max-w-[30vw] sm:max-w-none">{lastResults[0].etiqueta}</span>
             {lastResults[0].match === false && (
-              <span className="text-[10px] font-bold text-dragon-yellow">ENVIADA A IMPRIMIR</span>
+              <span className="text-[10px] font-bold text-dragon-yellow hidden sm:inline">ENVIADA A IMPRIMIR</span>
             )}
           </div>
         )}
