@@ -19,6 +19,7 @@ export default function CameraPreview({ onClose }) {
   const rafRef = useRef(0)
   const fileInputRef = useRef(null)
   const pickedRef = useRef(null)
+  const rtspModeRef = useRef(false)
 
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
@@ -27,6 +28,33 @@ export default function CameraPreview({ onClose }) {
   const [lastResults, setLastResults] = useState([])
   const [history, setHistory] = useState([])
   const [showHistory, setShowHistory] = useState(true)
+  const [rtspMode, setRtspMode] = useState(false)
+  const [rtspUrl, setRtspUrl] = useState('')
+  const [showRtspInput, setShowRtspInput] = useState(false)
+  const [rtspError, setRtspError] = useState(null)
+
+  const startRtsp = useCallback(async () => {
+    const url = rtspUrl.trim()
+    if (!url) { setRtspError('Ingresa una URL RTSP'); return }
+    setRtspError(null)
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/rtsp/start`, { url }, { timeout: 10000 })
+      if (res.data?.success) {
+        rtspModeRef.current = true
+        setRtspMode(true)
+        setShowRtspInput(false)
+      } else {
+        setRtspError(res.data?.error || 'No se pudo iniciar el RTSP')
+      }
+    } catch { setRtspError('Error al conectar con el servidor RTSP') }
+  }, [rtspUrl])
+
+  const stopRtsp = useCallback(async () => {
+    try { await axios.post(`${API_BASE}/api/v1/rtsp/stop`, {}, { timeout: 10000 }) } catch { /* ignore */ }
+    rtspModeRef.current = false
+    setRtspMode(false)
+    setRtspError(null)
+  }, [])
 
   const loadHistory = useCallback(async () => {
     try {
@@ -212,13 +240,23 @@ export default function CameraPreview({ onClose }) {
     if (!ready) return
     mirrorDisplay()
     const timer = setInterval(() => {
-      if (!pickedRef.current) {
+      if (!pickedRef.current && !rtspModeRef.current) {
         mirrorDisplay()
         sendFrame(videoRef.current)
       }
     }, SEND_INTERVAL_MS)
     return () => clearInterval(timer)
   }, [ready, mirrorDisplay, sendFrame])
+
+  // en modo RTSP no mandamos frames; el servidor alimenta el motor. Solo sondeamos estado.
+  useEffect(() => {
+    if (!rtspMode) return
+    const poll = setInterval(() => {
+      const ws = wsRef.current
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({}))
+    }, 300)
+    return () => clearInterval(poll)
+  }, [rtspMode])
 
   const handleFilePicked = useCallback((e) => {
     const file = e.target.files && e.target.files[0]
@@ -335,11 +373,40 @@ export default function CameraPreview({ onClose }) {
       {/* Zona principal: cámara + panel lateral de historial */}
       <div className="flex-1 flex min-h-0">
         <div className="flex-1 relative min-h-0">
-          <video ref={videoRef} autoPlay muted playsInline className="hidden" />
-          <canvas ref={displayCanvasRef} className="w-full h-full" />
+          {rtspMode ? (
+            <div className="relative w-full h-full">
+              <img src={`${API_BASE}/api/v1/rtsp/mjpeg`} alt="RTSP"
+                className="w-full h-full object-fill" />
+              {state?.boxes && state.frame_w > 0 && state.frame_h > 0 && state.boxes.map((b) => {
+                const left = (b.x1 / state.frame_w) * 100
+                const top = (b.y1 / state.frame_h) * 100
+                const w = ((b.x2 - b.x1) / state.frame_w) * 100
+                const h = ((b.y2 - b.y1) / state.frame_h) * 100
+                const col = b.label === 'netiqueta' ? DRAGON_YELLOW : DRAGON_GREEN
+                return (
+                  <div key={`${b.x1}-${b.y1}`} className="absolute border-2 pointer-events-none"
+                    style={{ left: `${left}%`, top: `${top}%`, width: `${w}%`, height: `${h}%`, borderColor: col }}>
+                    <span className="absolute -top-4 left-0 text-[9px] font-bold px-1 rounded" style={{ background: 'rgba(0,0,0,0.7)', color: col }}>
+                      {b.label}
+                    </span>
+                  </div>
+                )
+              })}
+              {!state?.boxes?.length && (
+                <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
+                  ESPERANDO DETECCION...
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <video ref={videoRef} autoPlay muted playsInline className="hidden" />
+              <canvas ref={displayCanvasRef} className="w-full h-full" />
+            </>
+          )}
 
           {/* Mensaje principal GRANDE y central */}
-          {ready && !error && state?.message && (
+          {((ready || rtspMode) && !error) && state?.message && (
             <div className="absolute inset-x-0 bottom-6 flex justify-center px-4 pointer-events-none">
               <div className="px-6 py-3 rounded-xl border-2 bg-black/85 text-center shadow-2xl max-w-[92%]" style={{ borderColor: msgColor }}>
                 <div className="text-2xl font-black tracking-widest" style={{ color: msgColor }}>
@@ -349,7 +416,7 @@ export default function CameraPreview({ onClose }) {
             </div>
           )}
 
-          {!ready && !error && (
+          {!ready && !rtspMode && !error && (
             <div className="absolute inset-0 flex items-center justify-center text-dragon-gray2 text-sm tracking-widest">
               INICIANDO CAMARA...
             </div>
@@ -430,7 +497,7 @@ export default function CameraPreview({ onClose }) {
       </div>
 
       {/* Barra inferior de acciones */}
-      <div className="px-4 py-2.5 border-t border-dragon-border bg-dragon-surface shrink-0 flex items-center gap-2">
+      <div className="px-4 py-2.5 border-t border-dragon-border bg-dragon-surface shrink-0 flex items-center gap-2 flex-wrap">
         <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
           REINICIAR
         </button>
@@ -440,6 +507,16 @@ export default function CameraPreview({ onClose }) {
         {pickedRef.current && (
           <button onClick={goToCamera} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
             CAMARA
+          </button>
+        )}
+        {!rtspMode && (
+          <button onClick={() => setShowRtspInput((s) => !s)} className={`h-8 px-3 rounded-md text-[11px] font-bold tracking-wider ${showRtspInput ? 'bg-dragon-blue/20 text-dragon-blue border border-dragon-blue/40' : 'bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2'}`}>
+            RTSP
+          </button>
+        )}
+        {rtspMode && (
+          <button onClick={stopRtsp} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-red/15 text-dragon-red border border-dragon-red/40 hover:bg-dragon-red/25">
+            DETENER RTSP
           </button>
         )}
         <div className="flex-1" />
@@ -457,6 +534,27 @@ export default function CameraPreview({ onClose }) {
           </div>
         )}
       </div>
+
+      {showRtspInput && !rtspMode && (
+        <div className="px-4 py-2 border-t border-dragon-border bg-dragon-input/40 flex items-center gap-2">
+          <input
+            type="text"
+            value={rtspUrl}
+            onChange={(e) => setRtspUrl(e.target.value)}
+            placeholder="rtsp://usuario:pass@ip:554/canal"
+            className="flex-1 h-8 px-2 rounded text-[11px] font-mono bg-dragon-input border border-dragon-border text-dragon-fg placeholder-dragon-gray3 outline-none focus:border-dragon-blue/50"
+            onKeyDown={(e) => { if (e.key === 'Enter') startRtsp() }}
+          />
+          <button onClick={startRtsp} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-blue/15 text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-blue/25">
+            CONECTAR
+          </button>
+        </div>
+      )}
+      {rtspError && (
+        <div className="px-4 py-1.5 text-dragon-red text-[11px] tracking-wider">
+          {rtspError}
+        </div>
+      )}
 
       <canvas ref={workCanvasRef} className="hidden" />
       <canvas ref={dispSrcRef} className="hidden" />

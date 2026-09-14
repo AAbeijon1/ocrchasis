@@ -58,6 +58,8 @@ class InspectionEngine:
         self.session_id = None
         self.motor_image_url = None
         self.etiqueta_image_url = None
+        self.frame_w = 0
+        self.frame_h = 0
 
     # Reset()
 
@@ -86,6 +88,8 @@ class InspectionEngine:
             "motor_image_url": self.motor_image_url,
             "etiqueta_image_url": self.etiqueta_image_url,
             "do_print": self._do_print,
+            "frame_w": self.frame_w,
+            "frame_h": self.frame_h,
         }
 
     # --------------------------------------------------------------- submit
@@ -93,6 +97,10 @@ class InspectionEngine:
         with self._lock:
             if self._busy:
                 return self._snapshot()
+
+            h, w = frame.shape[:2]
+            self.frame_w = w
+            self.frame_h = h
 
             # Si quedamos en OCR_* sin estar ocupados (el thread del OCR murió por
             # excepción o se perdió), volvemos a un estado manejable en vez de

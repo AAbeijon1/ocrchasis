@@ -19,7 +19,7 @@ if _backend_root not in sys.path:
 
 from app.config import UPLOAD_DIR, OUTPUT_DIR, FRONTEND_DIR, OPENROUTER_API_KEY, PORT
 from app.database import engine, Base
-from app.routers import inspect, process, sessions, results, streams, label, preview
+from app.routers import inspect, process, sessions, results, streams, label, preview, rtsp
 from app.services.video_processor import list_streams, stop_stream
 
 logging.basicConfig(
@@ -69,7 +69,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in [inspect, process, sessions, results, streams, label, preview]:
+for r in [inspect, process, sessions, results, streams, label, preview, rtsp]:
     app.include_router(r.router)
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
