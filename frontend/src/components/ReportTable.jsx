@@ -78,12 +78,12 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
   return (
     <>
       <div className="h-full bg-dragon-surface rounded-xl border border-dragon-border flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between text-[10px] text-dragon-gray2 uppercase tracking-[0.15em] px-4 pt-3 pb-2 border-b border-dragon-border shrink-0">
+        <div className="flex items-center justify-between text-[10px] text-dragon-gray2 uppercase tracking-[0.15em] px-4 pt-3 pb-2 border-b border-dragon-border shrink-0 flex-wrap gap-y-2">
           <span>
             REPORTE ({filtered.length}
             {(searchQuery || matchFilter !== 'all') && <span className="text-dragon-gray3">/{sessions.length}</span>})
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="flex gap-1">
               {['all', 'ok', 'ng'].map((f) => (
                 <button key={f} onClick={() => setMatchFilter(f)}
@@ -124,7 +124,7 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
             </button>
           </div>
         </div>
-        <div className="flex items-center gap-3 px-4 py-2 border-b border-dragon-border bg-dragon-input/30 shrink-0">
+        <div className="flex items-center gap-3 px-4 py-2 border-b border-dragon-border bg-dragon-input/30 shrink-0 flex-wrap">
           <div className="flex items-center gap-1.5">
             <span className="text-[9px] text-dragon-gray2 uppercase tracking-wider">Total</span>
             <span className="text-[11px] font-bold text-dragon-fg font-mono">{stats.total}</span>

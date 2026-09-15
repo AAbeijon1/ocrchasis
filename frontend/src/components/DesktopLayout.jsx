@@ -29,7 +29,7 @@ export default function DesktopLayout({ currentFrame, processing, progress, done
           )}
         </div>
       </div>
-      <div className={`flex flex-col ${showHistory && isMultiple ? 'w-[35%]' : 'w-80'} min-w-0 ml-3 transition-all duration-300`}>
+      <div className={`flex flex-col ${showHistory && isMultiple ? 'md:w-[35%] lg:w-[35%] xl:w-[32%] 2xl:w-[30%]' : 'md:w-64 lg:w-72 xl:w-80'} min-w-0 ml-3 transition-all duration-300`}>
         <div className="flex-1 min-h-0">
           <HistoryGrid sessions={sessions} onRefresh={fetchSessions} refreshing={refreshing} />
         </div>
