@@ -20,11 +20,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Python dependencies
 COPY backend/requirements.txt .
+# Torch CPU-only primero (el server no tiene GPU): evita bajar los wheels
+# NVIDIA/CUDA de varios GB y ocupa mucho menos espacio en disco.
+RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Download model from Google Drive (seeded in image, no host volume needed)
-RUN pip install --no-cache-dir gdown==5.2.0
-RUN gdown 1CMJQwos3WfMvpc1p24DG_EmHL36Hdx-8 -O model.pt
+# Modelo: usar el model.pt local si está en el build context (más confiable),
+# si no, bajarlo de Google Drive (fallback para CI/Portainer).
+COPY model.pt* ./
+RUN if [ -f model.pt ]; then echo "Usando model.pt del contexto"; \
+    else pip install --no-cache-dir gdown==5.2.0 && gdown 1CMJQwos3WfMvpc1p24DG_EmHL36Hdx-8 -O model.pt; fi
 
 # Backend code
 COPY backend/ .
