@@ -9,7 +9,7 @@ const DRAGON_BG = '#1D1C19'
 const SEND_MAX_W = 640
 const SEND_INTERVAL_MS = 200 // ~5 fps
 
-export default function CameraPreview({ onClose }) {
+export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrlChange }) {
   const videoRef = useRef(null)
   const displayCanvasRef = useRef(null)
   const workCanvasRef = useRef(null)
@@ -29,9 +29,13 @@ export default function CameraPreview({ onClose }) {
   const [history, setHistory] = useState([])
   const [showHistory, setShowHistory] = useState(true)
   const [rtspMode, setRtspMode] = useState(false)
-  const [rtspUrl, setRtspUrl] = useState('')
-  const [showRtspInput, setShowRtspInput] = useState(false)
+  const [rtspUrl, setRtspUrl] = useState(rtspUrlProp || '')
+  const [showRtspInput, setShowRtspInput] = useState(!!rtspUrlProp)
   const [rtspError, setRtspError] = useState(null)
+
+  useEffect(() => {
+    setRtspUrl(rtspUrlProp || '')
+  }, [rtspUrlProp])
 
   const startRtsp = useCallback(async () => {
     const url = rtspUrl.trim()
@@ -54,7 +58,8 @@ export default function CameraPreview({ onClose }) {
     rtspModeRef.current = false
     setRtspMode(false)
     setRtspError(null)
-  }, [])
+    if (onRtspUrlChange) onRtspUrlChange('')
+  }, [onRtspUrlChange])
 
   const loadHistory = useCallback(async () => {
     try {
@@ -540,7 +545,7 @@ export default function CameraPreview({ onClose }) {
           <input
             type="text"
             value={rtspUrl}
-            onChange={(e) => setRtspUrl(e.target.value)}
+            onChange={(e) => { if (onRtspUrlChange) onRtspUrlChange(e.target.value); setRtspUrl(e.target.value) }}
             placeholder="rtsp://usuario:pass@ip:554/canal"
             className="flex-1 h-8 px-2 rounded text-[11px] font-mono bg-dragon-input border border-dragon-border text-dragon-fg placeholder-dragon-gray3 outline-none focus:border-dragon-blue/50"
             onKeyDown={(e) => { if (e.key === 'Enter') startRtsp() }}

@@ -1,4 +1,4 @@
-export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress, onOpenCamera }) {
+export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress, onOpenCamera, onOpenRtsp }) {
   const fileCount = files.length
   const hasFiles = fileCount > 0
   const label = !hasFiles ? 'SELECCIONAR' : `${fileCount} archivo${fileCount !== 1 ? 's' : ''}`
@@ -40,6 +40,23 @@ export default function TopBar({ files, processing, showHistory, onSelect, onRes
         className={`md:hidden h-9 w-9 flex items-center justify-center rounded-md font-bold text-sm ${processing ? btnDisabled : 'bg-dragon-border text-dragon-green border border-dragon-green/40 active:bg-dragon-border2'}`}
       >
         &#128247;
+      </button>
+
+      <button
+        onClick={onOpenRtsp}
+        disabled={processing}
+        className={`md:hidden h-9 w-9 flex items-center justify-center rounded-md font-bold text-sm ${processing ? btnDisabled : 'bg-dragon-border text-dragon-blue border border-dragon-blue/40 active:bg-dragon-border2'}`}
+        title="RTSP"
+      >
+        &#128269;
+      </button>
+
+      <button
+        onClick={onOpenRtsp}
+        disabled={processing}
+        className={`max-md:hidden ${btnBase} ${processing ? btnDisabled : 'bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 hover:border-dragon-blue/60 active:bg-dragon-border2'}`}
+      >
+        <span className="mr-1.5">&#128269;</span> RTSP
       </button>
 
       <button

@@ -32,6 +32,12 @@ export default function App() {
   const [validateResults, setValidateResults] = useState(null)
   const [error, setError] = useState(null)
   const [showCamera, setShowCamera] = useState(false)
+  const [rtspUrl, setRtspUrl] = useState('')
+
+  const handleOpenRtsp = useCallback(() => {
+    setShowCamera(true)
+    setRtspUrl('')
+  }, [])
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768)
@@ -111,6 +117,7 @@ export default function App() {
         onToggleHistory={() => setShowHistory((s) => !s)}
         progress={proc.progress}
         onOpenCamera={() => setShowCamera(true)}
+        onOpenRtsp={handleOpenRtsp}
       />
 
       {error && (
@@ -186,7 +193,9 @@ export default function App() {
 
       {showCamera && (
         <CameraPreview
-          onClose={() => setShowCamera(false)}
+          onClose={() => { setShowCamera(false); setRtspUrl('') }}
+          rtspUrl={rtspUrl}
+          onRtspUrlChange={setRtspUrl}
         />
       )}
     </div>
