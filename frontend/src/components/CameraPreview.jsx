@@ -484,15 +484,23 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
                       <div className="text-[10px] font-mono text-dragon-yellow truncate" title={s.barcode_text}>
                         {s.barcode_text || '—'}
                       </div>
-                      {ng && (
-                        <button
-                          onClick={() => handleReprint(s)}
-                          className="mt-1.5 w-full px-2 py-1 rounded text-[9px] font-bold tracking-wider bg-dragon-yellow/15 text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-yellow/25"
-                        >
-                          REIMPRIMIR ETIQUETA
-                        </button>
-                      )}
-                    </div>
+                       {ng && (
+                         <button
+                           onClick={() => handleReprint(s)}
+                           className="mt-1.5 w-full px-2 py-1 rounded text-[9px] font-bold tracking-wider bg-dragon-yellow/15 text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-yellow/25"
+                         >
+                           REIMPRIMIR ETIQUETA
+                         </button>
+                       )}
+                       {ok && (
+                         <button
+                           onClick={() => handleReprint(s)}
+                           className="mt-1.5 w-full px-2 py-1 rounded text-[9px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/40 hover:bg-dragon-green/25"
+                         >
+                           IMPRIMIR
+                         </button>
+                       )}
+                     </div>
                   )
                 })
               )}
@@ -535,6 +543,11 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
             <span className="font-mono text-dragon-yellow truncate max-w-[30vw] sm:max-w-none">{lastResults[0].etiqueta}</span>
             {lastResults[0].match === false && (
               <span className="text-[10px] font-bold text-dragon-yellow hidden sm:inline">ENVIADA A IMPRIMIR</span>
+            )}
+            {lastResults[0].match === true && (
+              <button onClick={handlePrint} className="h-7 px-2 rounded text-[9px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/40 hover:bg-dragon-green/25">
+                IMPRIMIR
+              </button>
             )}
           </div>
         )}
