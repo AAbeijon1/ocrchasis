@@ -38,6 +38,7 @@ class InspectionEngine:
         self._confirm = 0                  # frames consecutivos con box
         self._frozen = None                # frame numpy congelado para OCR
         self._frozen_bbox = None
+        self._frame_buffer = []            # últimos frames con detección (para collage)
         self._last_rect = None
         self._cooldown_until = 0.0
         self._busy = False
@@ -126,6 +127,7 @@ class InspectionEngine:
                 # limpiar resultado previo para la próxima pieza
                 self._motor_img = None
                 self._etiqueta_img = None
+                self._frame_buffer = []
                 self.motor_text = ""
                 self.etiqueta_text = ""
                 self.barcode_text = ""
@@ -156,6 +158,7 @@ class InspectionEngine:
         target = [b for b in boxes if b.label == label]
         if not target:
             self._confirm = 0
+            self._frame_buffer = []
             self.boxes = []
             self._last_rect = None
             self.message = f"BUSCANDO {label_es}..."
@@ -169,6 +172,12 @@ class InspectionEngine:
         self._last_rect = best
         self.boxes = [self._box_dict(best)]
 
+        # acumular hasta 4 frames con la detección para armar el collage de OCR
+        if label == "nmotor":
+            self._frame_buffer.append(frame.copy())
+            if len(self._frame_buffer) > 4:
+                self._frame_buffer = self._frame_buffer[-4:]
+
         required = MOTOR_CONFIRM_FRAMES if label == "nmotor" else ETIQUETA_CONFIRM_FRAMES
         if self._confirm < required:
             self.message = f"ENFOCANDO {label_es} ({self._confirm}/{required})..."
@@ -179,6 +188,8 @@ class InspectionEngine:
         self._frozen_bbox = best
         self._confirm = 0
         self._last_rect = None
+        if label != "nmotor":
+            self._frame_buffer = []
         self._launch_ocr(label_es, ocr_phase, best)
 
     # --------------------------------------------------------------- ocr
@@ -213,22 +224,22 @@ class InspectionEngine:
                 self._busy = False
 
     def _ocr_motor(self):
-        from app.services.openrouter_ocr import inspect_bbox
+        from app.services.openrouter_ocr import read_motor_collage
 
-        frame = self._frozen
+        frames = list(self._frame_buffer) or [self._frozen]
         bbox = self._frozen_bbox
-        result = inspect_bbox(frame, bbox.model_dump())
-        motor_text = result["motor_number"] if result["is_motor"] else ""
+        motor_text = read_motor_collage(frames, bbox.model_dump())
 
         with self._lock:
             if motor_text:
-                self._motor_img = frame
+                self._motor_img = self._frozen
                 self.motor_text = motor_text
                 self.message = f"NUMERO DE CHASIS: {motor_text}"
                 self._set_phase("MOTOR_READ")
             else:
                 self.message = "NO SE LEYO EL MOTOR - REENCUADRE"
                 self._set_phase("DETECTING_MOTOR")
+                self._frame_buffer = []
                 self.boxes = []
 
     def _ocr_etiqueta(self, bbox):

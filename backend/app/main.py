@@ -62,6 +62,20 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(RequestLogMiddleware)
 
+# El index.html NO debe cachearse: cada build cambia los hashes de los assets.
+# Así el navegador siempre revalida y toma la última versión (evita 404 por caché).
+class NoCacheIndexMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        if response.status_code == 200 and request.url.path in ("/", "/index.html"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
+
+
+app.add_middleware(NoCacheIndexMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

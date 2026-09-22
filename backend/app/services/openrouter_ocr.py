@@ -27,10 +27,84 @@ OCR_PROMPT = (
     "If you cannot read any characters, respond with an empty string."
 )
 
+# Llamada ÚNICA que fusiona la clasificación (MOTOR/ETIQUETA/FONDO) con la lectura
+# del serial: evita 2 round-trips a OpenRouter y reduce el OCR del motor a la mitad.
+COMBINED_MOTOR_PROMPT = (
+    "You are an industrial OCR assistant. The image shows a motorcycle engine and may contain "
+    "up to 4 panels arranged in a grid (2x2). Each panel is a close-up with a green rectangle. "
+    "Read the alphanumeric serial number that is physically stamped/engraved into the metal plate "
+    "inside the green rectangle (these characters are usually on two lines).\n"
+    "If a panel shows a paper label, sticker, barcode, or background instead of a metal plate with "
+    "a stamped serial number, ignore that panel.\n"
+    "Respond with ONLY the alphanumeric serial number characters. Example: 152FMH 26A75691\n"
+    "If no panel shows a readable stamped serial number, respond with an empty string."
+)
+
 
 def _image_to_data_url(image_bytes: bytes) -> str:
     b64 = base64.b64encode(image_bytes).decode("utf-8")
     return f"data:image/jpeg;base64,{b64}"
+
+
+def _crop_with_padding(frame, bbox):
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = bbox["x1"], bbox["y1"], bbox["x2"], bbox["y2"]
+    bw, bh = x2 - x1, y2 - y1
+    pad_x = int(bw * 0.15)
+    pad_y = int(bh * 0.15)
+    cx1 = max(0, x1 - pad_x)
+    cy1 = max(0, y1 - pad_y)
+    cx2 = min(w, x2 + pad_x)
+    cy2 = min(h, y2 + pad_y)
+    crop = frame[cy1:cy2, cx1:cx2].copy()
+    cv2.rectangle(crop, (x1 - cx1, y1 - cy1), (x2 - cx1, y2 - cy1), (0, 255, 0), 3)
+    return crop
+
+
+def _cell_fit(crop, side):
+    """Encaja un crop en una celda cuadrada blanca de `side`px, escalando a su lado mayor."""
+    ch, cw = crop.shape[:2]
+    scale = side / max(cw, ch) if max(cw, ch) > 0 else 1.0
+    if scale != 1.0:
+        crop = cv2.resize(crop, (max(1, int(cw * scale)), max(1, int(ch * scale))),
+                          interpolation=cv2.INTER_CUBIC)
+    canvas = np.full((side, side, 3), 255, dtype=np.uint8)
+    ch, cw = crop.shape[:2]
+    y0 = (side - ch) // 2
+    x0 = (side - cw) // 2
+    canvas[y0:y0 + ch, x0:x0 + cw] = crop
+    return canvas
+
+
+def _prepare_collage_data_url(frames, bbox, cell_side=640):
+    """Compone hasta 4 crops del bbox en una grilla (1x1, 1x2 o 2x2) -> una sola imagen."""
+    frames = [f for f in frames if f is not None][:4]
+    if not frames:
+        return None
+    cells = [_cell_fit(_crop_with_padding(f, bbox), cell_side) for f in frames]
+    if len(cells) == 1:
+        grid = cells[0]
+    elif len(cells) == 2:
+        grid = np.hstack(cells)
+    else:
+        if len(cells) == 3:
+            cells.append(np.full((cell_side, cell_side, 3), 255, dtype=np.uint8))
+        row1 = np.hstack(cells[0:2])
+        row2 = np.hstack(cells[2:4])
+        grid = np.vstack([row1, row2])
+    _, buf = cv2.imencode(".jpg", grid, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return _image_to_data_url(buf.tobytes())
+
+
+def _clean_serial(result: str) -> str:
+    clean = result.replace("\n", " ").strip().replace(" ", "")
+    if len(clean) > 30:
+        return ""
+    if len(set(clean)) <= 2 and len(clean) > 5:
+        return ""
+    if re.match(r"^[0-9]+$", clean):
+        return ""
+    return clean
 
 
 def _prepare_crop(frame, bbox):
@@ -57,7 +131,7 @@ def _prepare_crop(frame, bbox):
     return _image_to_data_url(buf.tobytes())
 
 
-def _call_model(system_prompt, user_text, data_url, max_tokens=64, retries=3, timeout=45.0):
+def _call_model(system_prompt, user_text, data_url, max_tokens=64, retries=1, timeout=20.0):
     payload = {
         "model": OPENROUTER_MODEL,
         "messages": [
@@ -135,12 +209,31 @@ def read_motor_number(frame: np.ndarray, bbox: dict) -> str:
     return clean
 
 
+def read_motor_collage(frames, bbox: dict) -> str:
+    """Una sola llamada a OpenRouter sobre una grilla de hasta 4 crops del bbox.
+    Fusiona clasificación + lectura: lee el serial estampado, o devuelve "" si no hay."""
+    if not OPENROUTER_API_KEY:
+        return ""
+    data_url = _prepare_collage_data_url(frames, bbox)
+    if data_url is None:
+        return ""
+    result = _call_model(
+        COMBINED_MOTOR_PROMPT,
+        "Read the stamped serial number. Respond with ONLY the alphanumeric characters, "
+        "or an empty string if none is readable.",
+        data_url,
+        max_tokens=64,
+    )
+    return _clean_serial(result)
+
+
 def inspect_bbox(frame: np.ndarray, bbox: dict) -> dict:
-    classification = classify_bbox(frame, bbox)
-    if classification != "MOTOR":
-        return {"is_motor": False, "motor_number": "", "raw": classification}
-    motor_number = read_motor_number(frame, bbox)
-    return {"is_motor": True, "motor_number": motor_number, "raw": "MOTOR: " + motor_number}
+    motor_number = read_motor_collage([frame], bbox)
+    return {
+        "is_motor": bool(motor_number),
+        "motor_number": motor_number,
+        "raw": "MOTOR: " + motor_number if motor_number else "",
+    }
 
 
 def extract_motor_number(frame: np.ndarray, bbox: dict) -> str:
