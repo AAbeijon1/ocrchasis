@@ -103,7 +103,7 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
               const entry = {
                 session_id: msg.session_id,
                 motor: msg.motor_text || '',
-                etiqueta: msg.barcode_text || '',
+                etiqueta: msg.label_text || msg.barcode_text || '',
                 match: msg.match,
                 printed: msg.do_print,
                 at: Date.now(),
@@ -288,6 +288,15 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     }
   }, [])
 
+  const sendCmd = useCallback((cmd) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ cmd }))
+    }
+  }, [])
+
+  const handleConfirmMotor = useCallback(() => sendCmd('confirm_motor'), [sendCmd])
+  const handleRejectMotor = useCallback(() => sendCmd('reject_motor'), [sendCmd])
+
   const goToCamera = useCallback(() => {
     pickedRef.current = null
     if (!ready) startCamera()
@@ -309,7 +318,7 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     if (!state?.motor_text) return
     try {
       const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
-        motor_text: state.motor_text, barcode_text: state.barcode_text || state.motor_text,
+        motor_text: state.motor_text, barcode_text: state.label_text || state.barcode_text || state.motor_text,
       }, { responseType: 'blob', timeout: 15000 })
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
       // iframe oculto para impresión automática (evita popup blocker)
@@ -337,7 +346,7 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     if (!motor) return
     try {
       const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
-        motor_text: motor, barcode_text: s.barcode_text || motor,
+        motor_text: motor, barcode_text: s.judged_text || s.label_text || s.barcode_text || motor,
       }, { responseType: 'blob', timeout: 15000 })
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
       const iframe = document.createElement('iframe')
@@ -411,11 +420,36 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
           )}
 
           {/* Mensaje principal GRANDE y central */}
-          {((ready || rtspMode) && !error) && state?.message && (
+          {((ready || rtspMode) && !error) && state?.message && phase !== 'CONFIRM_MOTOR' && (
             <div className="absolute inset-x-0 bottom-6 flex justify-center px-4 pointer-events-none">
               <div className="px-6 py-3 rounded-xl border-2 bg-black/85 text-center shadow-2xl max-w-[92%]" style={{ borderColor: msgColor }}>
                 <div className="text-2xl font-black tracking-widest" style={{ color: msgColor }}>
                   {state.message}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Confirmación del motor detectado: preview + pedir OK antes de buscar la etiqueta */}
+          {phase === 'CONFIRM_MOTOR' && (
+            <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 px-4">
+              <div className="w-[340px] max-w-full rounded-xl border-2 bg-dragon-surface p-4 shadow-2xl text-center" style={{ borderColor: DRAGON_YELLOW }}>
+                <div className="text-[11px] font-bold tracking-[0.2em] text-dragon-yellow mb-2">¿EL MOTOR ES CORRECTO?</div>
+                {state?.motor_preview ? (
+                  <img src={state.motor_preview} alt="motor detectado" className="w-full h-48 object-contain rounded border border-dragon-border bg-black" />
+                ) : (
+                  <div className="w-full h-48 flex items-center justify-center text-dragon-gray3 text-xs tracking-widest">SIN PREVIEW</div>
+                )}
+                <div className="mt-2 font-mono font-bold text-lg text-dragon-green tracking-wider break-all">
+                  {state?.motor_text || ''}
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button onClick={handleRejectMotor} className="flex-1 h-10 rounded-md text-[11px] font-bold tracking-wider bg-dragon-red/15 text-dragon-red border border-dragon-red/50 hover:bg-dragon-red/25">
+                    NO · REENCUADRAR
+                  </button>
+                  <button onClick={handleConfirmMotor} className="flex-1 h-10 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
+                    OK · BUSCAR ETIQUETA
+                  </button>
                 </div>
               </div>
             </div>
@@ -481,8 +515,8 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
                       <div className="text-[10px] font-mono text-dragon-green truncate" title={s.motor_text}>
                         {s.motor_text || '—'}
                       </div>
-                      <div className="text-[10px] font-mono text-dragon-yellow truncate" title={s.barcode_text}>
-                        {s.barcode_text || '—'}
+                      <div className="text-[10px] font-mono text-dragon-yellow truncate" title={s.judged_text || s.label_text || s.barcode_text}>
+                        {s.judged_text || s.label_text || s.barcode_text || '—'}
                       </div>
                        {ng && (
                          <button

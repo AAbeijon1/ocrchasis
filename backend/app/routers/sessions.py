@@ -111,7 +111,7 @@ def get_sessions_report(
 
             # 2. Fallback: compute from OCR text (works when label+motor records are paired)
             if match_result is None and label_text and motor_text:
-                label_number = (label or {}).get("barcode_text") or label_text
+                label_number = (label or {}).get("judged_text") or label_text or (label or {}).get("barcode_text")
                 a = label_number.replace(" ", "").replace("\t", "")
                 b = motor_text.replace(" ", "").replace("\t", "")
                 if a and b:

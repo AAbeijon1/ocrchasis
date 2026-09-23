@@ -267,6 +267,41 @@ def read_label_text(frame: np.ndarray, bbox: dict) -> str:
     return clean
 
 
+LABEL_COLLAGE_PROMPT = (
+    "You are reading the identification number printed on a paper label or sticker attached to a "
+    "motorcycle engine. The image may contain up to 4 panels arranged in a grid (2x2). Each panel "
+    "is a close-up with a green rectangle around the label. Read the serial number printed in "
+    "human-readable text on the label inside the green rectangle (the main alphanumeric code, "
+    "usually the largest characters).\n"
+    "Ignore barcode lines, logos, model names, or decorative text.\n"
+    "Respond with ONLY the alphanumeric serial number characters. Example: 26A75691\n"
+    "If no readable printed serial number is present, respond with an empty string."
+)
+
+
+def read_label_collage(frames, bbox: dict) -> str:
+    """Igual que el motor: UNA sola llamada a OpenRouter sobre una grilla de hasta 4
+    crops del bbox, leyendo el número impreso de la etiqueta (sin barcode)."""
+    if not OPENROUTER_API_KEY:
+        return ""
+    data_url = _prepare_collage_data_url(frames, bbox)
+    if data_url is None:
+        return ""
+    result = _call_model(
+        LABEL_COLLAGE_PROMPT,
+        "Read the printed serial number on the label. Respond with ONLY the alphanumeric characters, "
+        "or an empty string if none is readable.",
+        data_url,
+        max_tokens=64,
+    )
+    clean = result.replace("\n", " ").strip().replace(" ", "")
+    if len(clean) > 30:
+        return ""
+    if len(set(clean)) <= 2 and len(clean) > 5:
+        return ""
+    return clean
+
+
 JUDGE_PROMPT = (
     "You are a barcode verification expert. A barcode scanner read this text from a label: '{barcode_text}'. "
     "An OCR system read this text from the same label: '{ocr_text}'. "

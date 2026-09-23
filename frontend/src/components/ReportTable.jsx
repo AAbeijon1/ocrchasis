@@ -9,12 +9,12 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
   const [enlargeImage, setEnlargeImage] = useState(null)
 
   const handleReprint = async (s, e) => {
-    e.stopPropagation()
+    if (e && e.stopPropagation) e.stopPropagation()
     const motor = s.motor_text || s.ocr_text || ''
     if (!motor) return
     try {
       const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
-        motor_text: motor, barcode_text: s.barcode_text || motor,
+        motor_text: motor, barcode_text: s.judged_text || s.ocr_text || s.barcode_text || motor,
       }, { responseType: 'blob', timeout: 15000 })
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
       const iframe = document.createElement('iframe')
@@ -166,16 +166,16 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
           </div>
         </div>
         <div className="flex-1 overflow-auto p-2">
-          <table className="w-full text-[10px] border-separate border-spacing-0">
+          <table className="w-full min-w-[620px] text-[10px] border-separate border-spacing-0">
             <thead className="sticky top-0 z-10">
               <tr className="text-dragon-gray2 uppercase tracking-wider">
                 <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg">#</th>
                 <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg">FECHA</th>
-                <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg">ARCHIVO</th>
+                <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg hidden md:table-cell">ARCHIVO</th>
                 <th className="px-2 py-2 text-center font-semibold border-b border-dragon-border bg-dragon-bg">ETIQUETA</th>
                 <th className="px-2 py-2 text-center font-semibold border-b border-dragon-border bg-dragon-bg">MOTOR</th>
                 <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg">TEXTO</th>
-                <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg">COD.BARRAS</th>
+                <th className="px-2 py-2 text-left font-semibold border-b border-dragon-border bg-dragon-bg hidden md:table-cell">COD.BARRAS</th>
                 <th className="px-2 py-2 text-center font-semibold border-b border-dragon-border bg-dragon-bg">MATCH</th>
               </tr>
             </thead>
@@ -199,16 +199,16 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
                     <td className="px-2 py-2 border-b border-dragon-border/40 whitespace-nowrap">
                       {s.timestamp ? (
                         <div>
-                          <div className="text-dragon-fg font-mono">
+                          <div className="text-dragon-fg font-mono hidden md:inline">
                             {new Date(s.timestamp).toLocaleDateString()}
                           </div>
-                          <div className="text-[8px] text-dragon-gray3 font-mono mt-0.5">
+                          <div className={`text-[8px] text-dragon-gray3 font-mono mt-0.5 ${s.timestamp ? 'md:inline' : ''}`}>
                             {new Date(s.timestamp).toLocaleTimeString()}
                           </div>
                         </div>
                       ) : '-'}
                     </td>
-                    <td className="px-2 py-2 border-b border-dragon-border/40 text-dragon-gray2 max-w-[90px] truncate" title={s.source}>
+                    <td className="px-2 py-2 border-b border-dragon-border/40 text-dragon-gray2 max-w-[90px] truncate hidden md:table-cell" title={s.source}>
                       {s.source || '-'}
                     </td>
                     <td className="px-2 py-2 border-b border-dragon-border/40 text-center">
@@ -232,7 +232,7 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
                     <td className="px-2 py-2 border-b border-dragon-border/40 font-mono text-dragon-fg max-w-[110px] truncate" title={s.ocr_text || s.judged_text}>
                       {s.ocr_text || s.judged_text || '-'}
                     </td>
-                    <td className="px-2 py-2 border-b border-dragon-border/40 font-mono text-dragon-yellow max-w-[130px] truncate" title={s.barcode_text}>
+                    <td className="px-2 py-2 border-b border-dragon-border/40 font-mono text-dragon-yellow max-w-[130px] truncate hidden md:table-cell" title={s.barcode_text}>
                       {s.barcode_text || '-'}
                     </td>
                     <td className="px-2 py-2 border-b border-dragon-border/40 text-center">
@@ -383,9 +383,23 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
                   <span className="ml-2 font-mono text-dragon-green">{detailItem.motor_text || '-'}</span>
                 </div>
                 <div>
-                  <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">BARRAS:</span>
-                  <span className="ml-2 font-mono text-dragon-yellow">{detailItem.barcode_text || '-'}</span>
+                  <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">ETIQUETA:</span>
+                  <span className="ml-2 font-mono text-dragon-yellow">{detailItem.judged_text || detailItem.ocr_text || detailItem.barcode_text || '-'}</span>
                 </div>
+                {detailItem.barcode_text && (
+                  <div>
+                    <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">BARRAS:</span>
+                    <span className="ml-2 font-mono text-dragon-gray3">{detailItem.barcode_text}</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center justify-end pt-1">
+                <button
+                  onClick={(e) => handleReprint(detailItem, e)}
+                  className="h-9 px-4 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25 transition-colors"
+                >
+                  IMPRIMIR ETIQUETA
+                </button>
               </div>
             </div>
           </div>

@@ -113,6 +113,14 @@ async def preview_stream(ws: WebSocket):
                 engine.reset()
                 await ws.send_json(engine._snapshot())
                 continue
+            if cmd == "confirm_motor":
+                engine.confirm_motor()
+                await ws.send_json(engine._snapshot())
+                continue
+            if cmd == "reject_motor":
+                engine.reject_motor()
+                await ws.send_json(engine._snapshot())
+                continue
             frame_b64 = data.get("frame", "")
             if frame_b64:
                 try:
