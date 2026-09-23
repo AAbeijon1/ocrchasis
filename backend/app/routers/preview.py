@@ -1,15 +1,17 @@
 import asyncio
 import base64
+import logging
 import threading
 import time
 from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, File, UploadFile
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, File, UploadFile, Form
 
 from app.config import DETECTION_CONFIDENCE
 
+log = logging.getLogger("motor-inspection")
 router = APIRouter(prefix="/api/v1", tags=["preview"])
 
 # El preview envía frames a ~640px (baja resolución) → umbral más permisivo
@@ -90,6 +92,118 @@ async def read_motor_preview(file: UploadFile = File(...)):
     result = inspect_bbox(frame, best.model_dump())
     motor_text = result["motor_number"] if result["is_motor"] else ""
     return {"success": bool(motor_text), "motor_text": motor_text}
+
+
+@router.post("/preview/manual-read")
+async def manual_read(file: UploadFile = File(...), kind: str = Form("motor")):
+    """OCR manual: recibe el crop del recuadro (motor o etiqueta) y lo manda
+    directo a OpenRouter, sin detección YOLO. kind: 'motor' | 'etiqueta'."""
+    image_bytes = await file.read()
+    frame = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return {"success": False, "text": ""}
+    h, w = frame.shape[:2]
+    bbox = {"x1": 0, "y1": 0, "x2": w, "y2": h}
+    try:
+        if kind == "etiqueta":
+            from app.services.openrouter_ocr import read_label_text
+            text = read_label_text(frame, bbox)
+        else:
+            from app.services.openrouter_ocr import read_motor_number
+            text = read_motor_number(frame, bbox)
+        return {"success": bool(text), "text": text}
+    except Exception as e:
+        log.warning("manual_read error: %s", e)
+        return {"success": False, "text": ""}
+
+
+@router.post("/preview/manual-save")
+async def manual_save(
+    motor_file: UploadFile = File(...),
+    etiqueta_file: UploadFile = File(...),
+    motor_text: str = Form(""),
+    etiqueta_text: str = Form(""),
+):
+    """Persiste una sesión manual (motor + etiqueta leídos por OpenRouter)."""
+    import uuid
+    from pathlib import Path
+    from datetime import datetime, timezone
+    from difflib import SequenceMatcher
+
+    from app.config import OUTPUT_DIR
+    from app.database import SessionLocal
+    from app.models import InspectionRecord, ValidationSession
+    from app.services.router_helpers import build_image_url
+
+    motor_bytes = await motor_file.read()
+    etiqueta_bytes = await etiqueta_file.read()
+    motor_img = cv2.imdecode(np.frombuffer(motor_bytes, np.uint8), cv2.IMREAD_COLOR)
+    etiqueta_img = cv2.imdecode(np.frombuffer(etiqueta_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if motor_img is None or etiqueta_img is None:
+        return {"success": False, "error": "Imágenes inválidas"}
+
+    motor_text = motor_text.strip()
+    etiqueta_text = etiqueta_text.strip()
+    if not motor_text or not etiqueta_text:
+        return {"success": False, "error": "Falta el texto del motor o etiqueta"}
+
+    a = motor_text.replace(" ", "").replace("\t", "").upper()
+    b = etiqueta_text.replace(" ", "").replace("\t", "").upper()
+    similarity = None
+    match = None
+    if a and b:
+        similarity = round(SequenceMatcher(None, a, b).ratio(), 4)
+        match = similarity >= 0.85
+
+    record_id = str(uuid.uuid4())
+    out_dir = Path(OUTPUT_DIR) / record_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_dir / "motor.jpg"), motor_img)
+    cv2.imwrite(str(out_dir / "etiqueta.jpg"), etiqueta_img)
+
+    now = datetime.now(timezone.utc)
+    db = SessionLocal()
+    try:
+        session_id = str(uuid.uuid4())
+        src = f"manual_{session_id[:8]}"
+        motor_record = InspectionRecord(
+            id=str(uuid.uuid4()), timestamp=now, source=src,
+            image_path=str(out_dir / "motor.jpg"),
+            chasis_text=motor_text, match_status=match,
+        )
+        etiqueta_record = InspectionRecord(
+            id=str(uuid.uuid4()), timestamp=now, source=src,
+            image_path=str(out_dir / "etiqueta.jpg"),
+            label_text=etiqueta_text, barcode_text="",
+            judged_text=etiqueta_text, match_status=match,
+        )
+        db.add(motor_record)
+        db.add(etiqueta_record)
+        db.flush()
+        session = ValidationSession(
+            id=session_id, timestamp=now, source=src,
+            label_id=etiqueta_record.id, motor_id=motor_record.id,
+            barcode_text="", judged_text=etiqueta_text, ocr_text=etiqueta_text,
+            motor_text=motor_text, match_result=match, similarity=similarity,
+            label_image_url=build_image_url(str(out_dir / "etiqueta.jpg")),
+            motor_image_url=build_image_url(str(out_dir / "motor.jpg")),
+        )
+        db.add(session)
+        db.commit()
+        return {
+            "success": True, "session_id": session_id,
+            "motor_text": motor_text, "etiqueta_text": etiqueta_text,
+            "match": match, "similarity": similarity,
+            "motor_image_url": build_image_url(str(out_dir / "motor.jpg")),
+            "etiqueta_image_url": build_image_url(str(out_dir / "etiqueta.jpg")),
+            "do_print": (match is False),
+        }
+    except Exception as e:
+        db.rollback()
+        log.warning("manual_save failed: %s", e)
+        return {"success": False, "error": str(e)}
+    finally:
+        db.close()
 
 
 @router.websocket("/preview/stream")
