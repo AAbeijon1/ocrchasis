@@ -146,20 +146,11 @@ export default function useValidation({ results, currentFrame, done, processing,
     setPrintLoading(true)
     try {
       const motorNumber = validationResult?.motorText || motorFirstText || ''
-      const payload = { motor_text: motorNumber, barcode_text: motorNumber }
-      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, payload, {
-        responseType: 'blob', timeout: 15000,
-      })
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `etiqueta_${motorNumber.replace(/\s/g, '_').replace(/\//g, '_')}.pdf`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      window.URL.revokeObjectURL(url)
+      const labelNumber = validationResult?.etiquetaText || motorNumber
+      const payload = { motor_text: motorNumber, barcode_text: labelNumber }
+      await axios.post(`${API_BASE}/api/v1/label/print`, payload, { timeout: 15000 })
     } catch {
-      setValidationError('Error al generar la etiqueta')
+      setValidationError('Error al imprimir en la Zebra')
     }
     setPrintLoading(false)
     setShowPrintConfirm(false)
