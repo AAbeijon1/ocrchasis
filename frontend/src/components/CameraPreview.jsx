@@ -304,33 +304,23 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     }
   }, [pendingPreview, motorCrop, loadHistory])
 
+  const printToZebra = useCallback(async (motor, barcode) => {
+    if (!motor) return false
+    try {
+      const res = await axios.post(`${API_BASE}/api/v1/label/print`, {
+        motor_text: motor, barcode_text: barcode || motor,
+      }, { timeout: 15000 })
+      return res.data?.success === true
+    } catch { return false }
+  }, [])
+
   const handlePrintResult = useCallback(async () => {
     if (!result?.motor_text) return
-    try {
-      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
-        motor_text: result.motor_text, barcode_text: result.etiqueta_text || result.motor_text,
-      }, { responseType: 'blob', timeout: 15000 })
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const iframe = document.createElement('iframe')
-      iframe.style.position = 'fixed'
-      iframe.style.right = '0'
-      iframe.style.bottom = '0'
-      iframe.style.width = '0'
-      iframe.style.height = '0'
-      iframe.style.border = '0'
-      iframe.src = url
-      document.body.appendChild(iframe)
-      iframe.onload = () => {
-        try { iframe.contentWindow.focus(); iframe.contentWindow.print() } catch { /* ignore */ }
-      }
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe)
-        window.URL.revokeObjectURL(url)
-      }, 60000)
-    } catch { /* ignore */ }
-  }, [result])
+    await printToZebra(result.motor_text, result.etiqueta_text || result.motor_text)
+  }, [result, printToZebra])
 
-  // Impresión automática en NG (do_print = true)
+  // La impresión en NG la hace el backend (Zebra) al persistir; esto es solo un
+  // respaldo por si el backend no pudo imprimir.
   useEffect(() => {
     if (result?.do_print && result?.session_id && printedRef.current !== result.session_id) {
       printedRef.current = result.session_id
@@ -341,24 +331,8 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
   const handleReprint = useCallback(async (s) => {
     const motor = s.motor_text || ''
     if (!motor) return
-    try {
-      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
-        motor_text: motor, barcode_text: s.judged_text || s.label_text || s.barcode_text || motor,
-      }, { responseType: 'blob', timeout: 15000 })
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const iframe = document.createElement('iframe')
-      iframe.style.position = 'fixed'
-      iframe.style.right = '0'
-      iframe.style.bottom = '0'
-      iframe.style.width = '0'
-      iframe.style.height = '0'
-      iframe.style.border = '0'
-      iframe.src = url
-      document.body.appendChild(iframe)
-      iframe.onload = () => { try { iframe.contentWindow.focus(); iframe.contentWindow.print() } catch { /* ignore */ } }
-      setTimeout(() => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); window.URL.revokeObjectURL(url) }, 60000)
-    } catch { /* ignore */ }
-  }, [])
+    await printToZebra(motor, s.judged_text || s.label_text || s.barcode_text || motor)
+  }, [printToZebra])
 
   const handleReset = useCallback(() => {
     setStep('motor')

@@ -16,6 +16,24 @@ log = logging.getLogger("motor-inspection")
 router = APIRouter(prefix="/api/v1", tags=["inspection"])
 
 
+@router.post("/label/print")
+def print_label(req: LabelPrintRequest):
+    """Imprime la etiqueta directo en la Zebra (ZPL por TCP), sin PDF ni diálogos."""
+    try:
+        from app.services.zebra_print import print_zebra_label
+        motor = (req.motor_text or "").strip()
+        bc = (req.barcode_text or motor).strip()
+        if not motor:
+            return {"success": False, "error": "Falta el número de motor"}
+        ok = print_zebra_label(motor, bc)
+        if ok:
+            return {"success": True, "printed": True}
+        return {"success": False, "error": "No se pudo imprimir en la Zebra"}
+    except Exception as e:
+        log.warning(f"print_label error: {e}")
+        return {"success": False, "error": str(e)}
+
+
 @router.post("/label/generate")
 def generate_label(req: LabelPrintRequest):
     try:

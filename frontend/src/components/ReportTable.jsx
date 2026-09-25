@@ -13,21 +13,9 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
     const motor = s.motor_text || s.ocr_text || ''
     if (!motor) return
     try {
-      const res = await axios.post(`${API_BASE}/api/v1/label/generate`, {
+      await axios.post(`${API_BASE}/api/v1/label/print`, {
         motor_text: motor, barcode_text: s.judged_text || s.ocr_text || s.barcode_text || motor,
-      }, { responseType: 'blob', timeout: 15000 })
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const iframe = document.createElement('iframe')
-      iframe.style.position = 'fixed'
-      iframe.style.right = '0'
-      iframe.style.bottom = '0'
-      iframe.style.width = '0'
-      iframe.style.height = '0'
-      iframe.style.border = '0'
-      iframe.src = url
-      document.body.appendChild(iframe)
-      iframe.onload = () => { try { iframe.contentWindow.focus(); iframe.contentWindow.print() } catch { /* ignore */ } }
-      setTimeout(() => { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); window.URL.revokeObjectURL(url) }, 60000)
+      }, { timeout: 15000 })
     } catch { /* ignore */ }
   }
 

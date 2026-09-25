@@ -190,6 +190,10 @@ async def manual_save(
         )
         db.add(session)
         db.commit()
+        # NG: imprimir la etiqueta directo en la Zebra (sin diálogos)
+        if match is False:
+            from app.services.zebra_print import print_zebra_label
+            print_zebra_label(motor_text, etiqueta_text)
         return {
             "success": True, "session_id": session_id,
             "motor_text": motor_text, "etiqueta_text": etiqueta_text,
