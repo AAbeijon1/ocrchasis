@@ -4,7 +4,6 @@ import API_BASE from './config.js'
 import TopBar from './components/ControlPanel.jsx'
 import ValidateDialog from './components/ValidateDialog.jsx'
 import DesktopLayout from './components/DesktopLayout.jsx'
-import MobileLayout from './components/MobileLayout.jsx'
 import ValidationPrompt from './components/ValidationPrompt.jsx'
 import ValidationProcessing from './components/ValidationProcessing.jsx'
 import ValidationResult from './components/ValidationResult.jsx'
@@ -26,7 +25,6 @@ export default function App() {
 
   const [showHistory, setShowHistory] = useState(true)
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768)
-  const [mobileTab, setMobileTab] = useState('view')
   const [validateDialog, setValidateDialog] = useState(null)
   const [validateLoading, setValidateLoading] = useState(false)
   const [validateResults, setValidateResults] = useState(null)
@@ -111,43 +109,59 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen bg-dragon-bg text-dragon-fg font-mono flex flex-col overflow-hidden">
-      <TopBar
-        files={proc.files} processing={proc.processing} showHistory={showHistory}
-        onSelect={handleSelect} onReset={handleReset}
-        onToggleHistory={() => setShowHistory((s) => !s)}
-        progress={proc.progress}
-        onOpenCamera={() => setShowCamera(true)}
-        onOpenRtsp={handleOpenRtsp}
-      />
+      {!isMobile && (
+        <TopBar
+          files={proc.files} processing={proc.processing} showHistory={showHistory}
+          onSelect={handleSelect} onReset={handleReset}
+          onToggleHistory={() => setShowHistory((s) => !s)}
+          progress={proc.progress}
+          onOpenCamera={() => setShowCamera(true)}
+          onOpenRtsp={handleOpenRtsp}
+        />
+      )}
 
-      {error && (
+      {!isMobile && error && (
         <div className="mx-4 mt-2 bg-[#1a0a0a] border border-dragon-red rounded px-4 py-3 text-dragon-red text-sm">
           ERROR: {error}
         </div>
       )}
-      {proc.processErrors.length > 0 && (
+      {!isMobile && proc.processErrors.length > 0 && (
         <div className="mx-4 mt-2 bg-[#1a1200] border border-dragon-orange rounded px-4 py-3 text-dragon-orange text-sm max-h-20 overflow-y-auto">
           {proc.processErrors.map((e, i) => <div key={i}>{e}</div>)}
         </div>
       )}
 
-      {!isMobile ? (
+      {isMobile ? (
+        /* ---- MODO LECTOR (celular): solo el icono de cámara ---- */
+        showCamera ? (
+          <CameraPreview
+            onClose={() => { setShowCamera(false); setRtspUrl('') }}
+            rtspUrl={rtspUrl}
+            onRtspUrlChange={setRtspUrl}
+            readerMode
+          />
+        ) : (
+          <button
+            onClick={() => setShowCamera(true)}
+            className="w-full h-full flex flex-col items-center justify-center gap-5 bg-dragon-bg active:scale-95 select-none cursor-pointer"
+          >
+            <div className="w-36 h-36 rounded-full border-4 border-dragon-green/70 bg-dragon-surface flex items-center justify-center shadow-[0_0_30px_rgba(135,169,135,0.5)]">
+              <span className="text-6xl leading-none" style={{ filter: 'grayscale(0.1)' }}>&#128247;</span>
+            </div>
+            <div className="text-dragon-green text-base tracking-[0.25em] font-bold animate-pulse">TOCAR PARA ESCANEAR</div>
+            <div className="text-dragon-gray3 text-[10px] tracking-wider">MOTOR + ETIQUETA</div>
+          </button>
+        )
+      ) : (
         <DesktopLayout
           currentFrame={proc.currentFrame} processing={proc.processing}
           progress={proc.progress} done={proc.done}
           sessions={sessions} refreshing={refreshing} fetchSessions={fetchSessions}
           showHistory={showHistory} isMultiple={isMultiple}
         />
-      ) : (
-        <MobileLayout
-          mobileTab={mobileTab} setMobileTab={setMobileTab}
-          currentFrame={proc.currentFrame} processing={proc.processing}
-          progress={proc.progress} done={proc.done}
-          sessions={sessions} refreshing={refreshing} fetchSessions={fetchSessions}
-        />
       )}
 
-      {validateDialog && (
+      {!isMobile && validateDialog && (
         <ValidateDialog
           info={validateDialog} loading={validateLoading}
           results={validateResults} onValidate={handleValidate}
@@ -155,15 +169,15 @@ export default function App() {
         />
       )}
 
-      {val.validationStep === 'prompt' && (
+      {!isMobile && val.validationStep === 'prompt' && (
         <ValidationPrompt
           motorFirstText={val.motorFirstText}
           onImage={val.handleValidationImage}
           onClose={val.reset}
         />
       )}
-      <ValidationProcessing show={val.validationStep === 'processing'} />
-      {val.validationStep === 'result' && (
+      {!isMobile && <ValidationProcessing show={val.validationStep === 'processing'} />}
+      {!isMobile && val.validationStep === 'result' && (
         <ValidationResult
           validationResult={val.validationResult} validationError={val.validationError}
           barcodeText={val.barcodeText} etiquetaText={val.etiquetaText}
@@ -175,7 +189,7 @@ export default function App() {
         />
       )}
 
-      {val.showPrintConfirm && (
+      {!isMobile && val.showPrintConfirm && (
         <PrintConfirm
           validationResult={val.validationResult} motorFirstText={val.motorFirstText}
           printLoading={val.printLoading}
@@ -184,18 +198,10 @@ export default function App() {
         />
       )}
 
-      {val.showComparison && val.labelImageUrl && val.motorImageUrl && (
+      {!isMobile && val.showComparison && val.labelImageUrl && val.motorImageUrl && (
         <ComparisonModal
           labelImageUrl={val.labelImageUrl} motorImageUrl={val.motorImageUrl}
           onClose={() => val.setShowComparison(false)}
-        />
-      )}
-
-      {showCamera && (
-        <CameraPreview
-          onClose={() => { setShowCamera(false); setRtspUrl('') }}
-          rtspUrl={rtspUrl}
-          onRtspUrlChange={setRtspUrl}
         />
       )}
     </div>

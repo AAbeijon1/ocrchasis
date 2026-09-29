@@ -16,6 +16,20 @@ log = logging.getLogger("motor-inspection")
 router = APIRouter(prefix="/api/v1", tags=["inspection"])
 
 
+@router.post("/label/align")
+def align_label():
+    """Calibra la Zebra y avanza a una etiqueta nueva (rollo desalineado)."""
+    try:
+        from app.services.zebra_print import realign_media
+        ok = realign_media()
+        if ok:
+            return {"success": True, "aligned": True}
+        return {"success": False, "error": "No se pudo realinear la Zebra"}
+    except Exception as e:
+        log.warning(f"align_label error: {e}")
+        return {"success": False, "error": str(e)}
+
+
 @router.post("/label/print")
 def print_label(req: LabelPrintRequest):
     """Imprime la etiqueta directo en la Zebra (ZPL por TCP), sin PDF ni diálogos."""

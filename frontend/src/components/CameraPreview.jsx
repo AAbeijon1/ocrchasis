@@ -10,7 +10,7 @@ const DRAGON_BG = '#1D1C19'
 // Recuadro guía en coordenadas relativas del frame (el usuario alinea el número ahí)
 const GUIDE = { x0: 0.15, y0: 0.32, x1: 0.85, y1: 0.68 }
 
-export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrlChange }) {
+export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrlChange, readerMode = false }) {
   const videoRef = useRef(null)
   const displayCanvasRef = useRef(null)
   const dispSrcRef = useRef(null)
@@ -319,20 +319,21 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     await printToZebra(result.motor_text, result.etiqueta_text || result.motor_text)
   }, [result, printToZebra])
 
-  // La impresión en NG la hace el backend (Zebra) al persistir; esto es solo un
-  // respaldo por si el backend no pudo imprimir.
-  useEffect(() => {
-    if (result?.do_print && result?.session_id && printedRef.current !== result.session_id) {
-      printedRef.current = result.session_id
-      handlePrintResult()
-    }
-  }, [result, handlePrintResult])
+  // NOTA: la impresión en NG la hace el BACKEND al persistir (manual_save).
+  // El botón IMPRIMIR ETIQUETA queda como reimpresión manual (1 copia extra).
+  // No hay auto-print en el frontend para no duplicar la etiqueta.
 
   const handleReprint = useCallback(async (s) => {
     const motor = s.motor_text || ''
     if (!motor) return
     await printToZebra(motor, s.judged_text || s.label_text || s.barcode_text || motor)
   }, [printToZebra])
+
+  const handleAlign = useCallback(async () => {
+    try {
+      await axios.post(`${API_BASE}/api/v1/label/align`, {}, { timeout: 15000 })
+    } catch { /* ignore */ }
+  }, [])
 
   const handleReset = useCallback(() => {
     setStep('motor')
@@ -342,7 +343,16 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     setLabelCrop(null)
     setResult(null)
     setOcrError(null)
+    printedRef.current = null
   }, [])
+
+  // Modo lector: tras mostrar el resultado un instante, resetea solo a la
+  // siguiente captura (sin tocar nada) para no cachear la detección anterior.
+  useEffect(() => {
+    if (!readerMode || stage !== 'result' || !result) return
+    const t = setTimeout(handleReset, 4000)
+    return () => clearTimeout(t)
+  }, [readerMode, stage, result, handleReset])
 
   const goToCamera = useCallback(() => {
     pickedRef.current = null
@@ -360,7 +370,7 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
       <div className="flex items-center justify-between gap-3 px-3 sm:px-4 h-14 border-b border-dragon-border bg-dragon-surface shrink-0">
-        <span className="text-dragon-green text-xs sm:text-sm font-bold tracking-[0.2em] whitespace-nowrap">CAPTURA MANUAL</span>
+        <span className="text-dragon-green text-xs sm:text-sm font-bold tracking-[0.2em] whitespace-nowrap">{readerMode ? 'LECTOR' : 'CAPTURA MANUAL'}</span>
         <span className={`text-[10px] tracking-wider truncate min-w-0 ${busy ? 'text-dragon-yellow' : 'text-dragon-green'}`}>
           {busy ? 'PROCESANDO...' : (step === 'motor' ? 'PASO 1/2 · MOTOR' : step === 'etiqueta' ? 'PASO 2/2 · ETIQUETA' : 'COMPLETADO')}
         </span>
@@ -494,16 +504,18 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
           )}
 
           {/* Botón para abrir/cerrar el panel de historial */}
-          <button
-            onClick={() => setShowHistory((s) => !s)}
-            className="absolute top-3 right-3 h-9 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-surface border border-dragon-border text-dragon-blue hover:bg-dragon-border2"
-          >
-            {showHistory ? 'OCULTAR HISTORIAL' : 'HISTORIAL'}
-          </button>
+          {!readerMode && (
+            <button
+              onClick={() => setShowHistory((s) => !s)}
+              className="absolute top-3 right-3 h-9 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-surface border border-dragon-border text-dragon-blue hover:bg-dragon-border2"
+            >
+              {showHistory ? 'OCULTAR HISTORIAL' : 'HISTORIAL'}
+            </button>
+          )}
         </div>
 
         {/* Panel lateral: historial + reimprimir */}
-        {showHistory && (
+        {showHistory && !readerMode && (
           <div className="w-[300px] shrink-0 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-20 max-md:w-[260px] max-md:shadow-2xl border-l border-dragon-border bg-dragon-surface flex flex-col min-h-0">
             <div className="px-3 py-2 text-[10px] text-dragon-gray2 uppercase tracking-[0.2em] border-b border-dragon-border shrink-0 flex items-center justify-between">
               <span>HISTORIAL</span>
@@ -563,25 +575,35 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
 
       {/* Barra inferior de acciones */}
       <div className="px-4 py-2.5 border-t border-dragon-border bg-dragon-surface shrink-0 flex items-center gap-2 flex-wrap">
-        <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
-          REINICIAR
-        </button>
-        <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2">
-          SELECCIONAR
-        </button>
-        {pickedRef.current && (
+        {!readerMode && (
+          <button onClick={handleReset} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
+            REINICIAR
+          </button>
+        )}
+        {!readerMode && (
+          <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2">
+            SELECCIONAR
+          </button>
+        )}
+        {!readerMode && pickedRef.current && (
           <button onClick={goToCamera} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
             CAMARA
           </button>
         )}
-        {!rtspMode && (
+        {!readerMode && !rtspMode && (
           <button onClick={() => setShowRtspInput((s) => !s)} className={`h-8 px-3 rounded-md text-[11px] font-bold tracking-wider ${showRtspInput ? 'bg-dragon-blue/20 text-dragon-blue border border-dragon-blue/40' : 'bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2'}`}>
             RTSP
           </button>
         )}
-        {rtspMode && (
+        {!readerMode && rtspMode && (
           <button onClick={stopRtsp} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-red/15 text-dragon-red border border-dragon-red/40 hover:bg-dragon-red/25">
             DETENER RTSP
+          </button>
+        )}
+        {!busy && (
+          <button onClick={handleAlign} title="Calibrar impresora y avanzar a una etiqueta nueva"
+            className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2">
+            ALINEAR
           </button>
         )}
         <div className="flex-1" />

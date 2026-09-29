@@ -38,3 +38,14 @@ ZEBRA_HOST = os.getenv("ZEBRA_HOST", "localhost")
 ZEBRA_PORT = int(os.getenv("ZEBRA_PORT", "9100"))
 ZEBRA_LABEL_W_MM = int(os.getenv("ZEBRA_LABEL_W_MM", "50"))
 ZEBRA_LABEL_H_MM = int(os.getenv("ZEBRA_LABEL_H_MM", "25"))
+# Gap (hueco) entre etiquetas del rollo en mm. La impresora está en CONTINUOUS,
+# así que ^LL debe ser el PITCH total (etiqueta + gap) para que cada impresión
+# avance una etiqueta completa y quede alineada. Ajustar según el rollo real.
+ZEBRA_GAP_MM = float(os.getenv("ZEBRA_GAP_MM", "2"))
+# Media: "gap" (rollo con separación) o "continuous". "gap" => ^MN con sensor.
+ZEBRA_MEDIA_TYPE = os.getenv("ZEBRA_MEDIA_TYPE", "gap")
+# Calibrar el sensor de gap (^~JC). OJO: mandarlo en CADA impresión desalinea si
+# el ^LL no coincide con el pitch real del rollo. Default OFF: la impresora usa
+# su configuración (50x25mm). Activarlo solo si el desfasaje acumulativo persiste
+# y el rollo está cargado con la etiqueta en la posición de calibración.
+ZEBRA_CALIBRATE = os.getenv("ZEBRA_CALIBRATE", "false").lower() in ("1", "true", "yes")
