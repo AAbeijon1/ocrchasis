@@ -85,10 +85,9 @@ def draw_detections(frame, detections):
 def compute_match(nmotor_text: str, label_text: str):
     if not nmotor_text or not label_text:
         return None
-    a = nmotor_text.replace(" ", "").replace("\t", "")
-    b = label_text.replace(" ", "").replace("\t", "")
-    sim = SequenceMatcher(None, a, b).ratio()
-    return {"match": sim >= 0.85, "similarity": round(sim, 4)}
+    from app.services.match_service import compute_match as _cm
+    res = _cm(nmotor_text, label_text)
+    return {"match": res["match"] is True, "similarity": res["similarity"]}
 
 
 def match_from_detections(detections: list):

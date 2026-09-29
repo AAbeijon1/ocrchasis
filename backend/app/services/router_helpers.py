@@ -42,13 +42,12 @@ def compute_match_info(detections):
         if d.get("class_name") == "netiqueta" and d.get("ocr_text"):
             net_text = d["ocr_text"]
     if nmotor_text and net_text:
-        a = nmotor_text.replace(" ", "").replace("\t", "")
-        b = net_text.replace(" ", "").replace("\t", "")
-        sim = SequenceMatcher(None, a, b).ratio()
+        from app.services.match_service import compute_match
+        res = compute_match(nmotor_text, net_text)
         return {
-            "match": sim >= 0.85,
-            "strong_match": sim >= 0.9,
-            "similarity": round(sim, 4),
+            "match": res["match"] is True,
+            "strong_match": res["match"] is True,
+            "similarity": res["similarity"],
             "motor_text": nmotor_text,
             "label_text": net_text,
         }

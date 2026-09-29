@@ -187,19 +187,34 @@ export default function useValidation({ results, currentFrame, done, processing,
 }
 
 function _normalizeNumber(t) {
-  return String(t || '').replace(/\s+/g, '').toUpperCase()
+  if (!t) return ''
+  const upper = String(t).toUpperCase()
+    .replace(/O/g, '0').replace(/I/g, '1').replace(/L/g, '1')
+  const clean = upper.replace(/\b(?:ETIQUETA|MOTOR|CHASIS|SERIAL|NUMERO|NRO|CODIGO|COD|BARCODE|MODELO|OK|NG)\b/g, ' ')
+  return clean.replace(/[^A-Z0-9]/g, '')
+}
+
+function _lcs(a, b) {
+  const m = a.length, n = b.length
+  const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0))
+  let best = 0, end = 0
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      if (a[i - 1] === b[j - 1]) {
+        dp[i][j] = dp[i - 1][j - 1] + 1
+        if (dp[i][j] > best) { best = dp[i][j]; end = i }
+      }
+    }
+  }
+  return a.slice(end - best, end)
 }
 
 function _computeMatch(etiquetaNumber, motorNumber) {
-  const a = _normalizeNumber(etiquetaNumber)
-  const b = _normalizeNumber(motorNumber)
+  const a = _normalizeNumber(motorNumber)   // motor = fuente de verdad
+  const b = _normalizeNumber(etiquetaNumber)
   if (!a || !b) return { match: null, similarity: 0 }
-  const maxLen = Math.max(a.length, b.length)
-  if (maxLen === 0) return { match: null, similarity: 0 }
-  const minLen = Math.min(a.length, b.length)
-  const same = [...a].filter((c, i) => c === b[i]).length
-  const similarity = same / maxLen
-  const lengthRatio = minLen / maxLen
-  const match = lengthRatio >= 0.85 && similarity >= 0.85
-  return { match, similarity }
+  if (b.includes(a)) return { match: true, similarity: 1 }
+  const lcs = _lcs(a, b)
+  const similarity = a.length ? lcs.length / a.length : 0
+  return { match: false, similarity }
 }

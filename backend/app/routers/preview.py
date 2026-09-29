@@ -147,13 +147,10 @@ async def manual_save(
     if not motor_text or not etiqueta_text:
         return {"success": False, "error": "Falta el texto del motor o etiqueta"}
 
-    a = motor_text.replace(" ", "").replace("\t", "").upper()
-    b = etiqueta_text.replace(" ", "").replace("\t", "").upper()
-    similarity = None
-    match = None
-    if a and b:
-        similarity = round(SequenceMatcher(None, a, b).ratio(), 4)
-        match = similarity >= 0.85
+    from app.services.match_service import compute_match
+    res = compute_match(motor_text, etiqueta_text)
+    similarity = res["similarity"]
+    match = res["match"]
 
     record_id = str(uuid.uuid4())
     out_dir = Path(OUTPUT_DIR) / record_id

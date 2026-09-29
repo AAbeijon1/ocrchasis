@@ -96,9 +96,8 @@ async def inspect_image(file: UploadFile = File(...), db: Session = Depends(get_
     cv2.imwrite(str(out_dir / "frame.jpg"), img_out)
     match = None
     if nmotor_text and netiqueta_text:
-        a = nmotor_text.replace(" ", "").replace("\t", "")
-        b = netiqueta_text.replace(" ", "").replace("\t", "")
-        match = SequenceMatcher(None, a, b).ratio() >= 0.85
+        from app.services.match_service import compute_match
+        match = compute_match(nmotor_text, netiqueta_text)["match"]
     elapsed = round((time.perf_counter() - start) * 1000, 1)
     confidence = None
     if nmotor_dets:

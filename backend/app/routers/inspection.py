@@ -140,9 +140,8 @@ async def inspect_image(file: UploadFile = File(...), db: Session = Depends(get_
 
     match = None
     if nmotor_text and netiqueta_text:
-        a = nmotor_text.replace(" ", "").replace("\t", "")
-        b = netiqueta_text.replace(" ", "").replace("\t", "")
-        match = SequenceMatcher(None, a, b).ratio() >= 0.85
+        from app.services.match_service import compute_match
+        match = compute_match(nmotor_text, netiqueta_text)["match"]
 
     elapsed = round((time.perf_counter() - start) * 1000, 1)
 
@@ -360,13 +359,12 @@ def _compute_match_info(detections):
         if d.get("class_name") == "netiqueta" and d.get("ocr_text"):
             net_text = d["ocr_text"]
     if nmotor_text and net_text:
-        a = nmotor_text.replace(" ", "").replace("\t", "")
-        b = net_text.replace(" ", "").replace("\t", "")
-        sim = SequenceMatcher(None, a, b).ratio()
+        from app.services.match_service import compute_match
+        res = compute_match(nmotor_text, net_text)
         return {
-            "match": sim >= 0.85,
-            "strong_match": sim >= 0.9,
-            "similarity": round(sim, 4),
+            "match": res["match"] is True,
+            "strong_match": res["match"] is True,
+            "similarity": res["similarity"],
             "motor_text": nmotor_text,
             "label_text": net_text,
         }
@@ -525,9 +523,8 @@ def _process_worker(process_id: str, video_path: str, out_dir: Path, filename: s
                                 confidence = conf
                     match_status = None
                     if chasis_text and label_text:
-                        _a = chasis_text.replace(" ", "").replace("\t", "")
-                        _b = label_text.replace(" ", "").replace("\t", "")
-                        match_status = SequenceMatcher(None, _a, _b).ratio() >= 0.85
+                        from app.services.match_service import compute_match
+                        match_status = compute_match(chasis_text, label_text)["match"]
                     sdb = SessionLocal()
                     record = InspectionRecord(
                         id=process_id,
@@ -998,13 +995,8 @@ def get_sessions_report(db: Session = Depends(get_db)):
             motor_text = (motor or {}).get("motor_text", "")
             match_result = None
             if label_text and motor_text:
-                a = label_text.replace(" ", "").replace("\t", "")
-                b = motor_text.replace(" ", "").replace("\t", "")
-                if a and b:
-                    max_len = max(len(a), len(b))
-                    same = sum(1 for i in range(min(len(a), len(b))) if a[i] == b[i])
-                    sim = same / max_len if max_len > 0 else 0
-                    match_result = sim >= 0.85
+                from app.services.match_service import compute_match
+                match_result = compute_match(motor_text, label_text)["match"]
 
             row_id = (label or motor)["id"]
 

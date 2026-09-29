@@ -133,15 +133,39 @@ function _computeLocalMatch(detections) {
   const nm = detections.find((d) => d.class_name === 'nmotor' && d.ocr_text)
   const net = detections.find((d) => d.class_name === 'netiqueta' && d.ocr_text)
   if (!nm?.ocr_text || !net?.ocr_text) return null
-  const sim = _similarity(nm.ocr_text.trim(), net.ocr_text.trim())
-  return { match: sim >= 0.5, strong_match: sim >= 0.9, similarity: sim, motor_text: nm.ocr_text, label_text: net.ocr_text }
+  const res = _computeMatch(net.ocr_text.trim(), nm.ocr_text.trim())
+  return { match: res.match === true, strong_match: res.match === true, similarity: res.similarity, motor_text: nm.ocr_text, label_text: net.ocr_text }
 }
 
-function _similarity(a, b) {
-  if (a === b) return 1
-  if (!a.length || !b.length) return 0
-  const longer = a.length >= b.length ? a : b
-  const shorter = a.length >= b.length ? b : a
-  const matches = [...shorter].filter((ch, i) => ch === longer[i]).length
-  return matches / longer.length
+function _normalizeNumber(t) {
+  if (!t) return ''
+  const upper = String(t).toUpperCase()
+    .replace(/O/g, '0').replace(/I/g, '1').replace(/L/g, '1')
+  const clean = upper.replace(/\b(?:ETIQUETA|MOTOR|CHASIS|SERIAL|NUMERO|NRO|CODIGO|COD|BARCODE|MODELO|OK|NG)\b/g, ' ')
+  return clean.replace(/[^A-Z0-9]/g, '')
+}
+
+function _lcs(a, b) {
+  const m = a.length, n = b.length
+  const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0))
+  let best = 0, end = 0
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      if (a[i - 1] === b[j - 1]) {
+        dp[i][j] = dp[i - 1][j - 1] + 1
+        if (dp[i][j] > best) { best = dp[i][j]; end = i }
+      }
+    }
+  }
+  return a.slice(end - best, end)
+}
+
+function _computeMatch(etiquetaNumber, motorNumber) {
+  const a = _normalizeNumber(motorNumber)
+  const b = _normalizeNumber(etiquetaNumber)
+  if (!a || !b) return { match: null, similarity: 0 }
+  if (b.includes(a)) return { match: true, similarity: 1 }
+  const lcs = _lcs(a, b)
+  const similarity = a.length ? lcs.length / a.length : 0
+  return { match: false, similarity }
 }

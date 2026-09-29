@@ -314,17 +314,11 @@ class InspectionEngine:
             motor = self.motor_text
             similarity = None
             if motor:
-                a = label_text.replace(" ", "").replace("\t", "").upper()
-                b = motor.replace(" ", "").replace("\t", "").upper()
-                if a and b:
-                    from difflib import SequenceMatcher
-                    ratio = SequenceMatcher(None, a, b).ratio()
-                    self.match = ratio >= 0.85
-                    similarity = round(ratio, 4)
-                    self.message = f"COINCIDE ✓ {label_text}" if self.match else f"NO COINCIDE ✗ ({label_text} vs {motor})"
-                else:
-                    self.match = None
-                    self.message = f"ETIQUETA: {label_text}"
+                from app.services.match_service import compute_match
+                res = compute_match(motor, label_text)
+                self.match = res["match"]
+                similarity = res["similarity"]
+                self.message = f"COINCIDE ✓ {label_text}" if self.match else f"NO COINCIDE ✗ ({label_text} vs {motor})"
             else:
                 self.match = None
                 self.message = f"ETIQUETA: {label_text}"

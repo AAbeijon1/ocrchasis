@@ -112,9 +112,8 @@ def _process_worker(process_id: str, video_path: str, out_dir: Path, filename: s
                                 confidence = conf
                     match_status = None
                     if chasis_text and label_text:
-                        _a = chasis_text.replace(" ", "").replace("\t", "")
-                        _b = label_text.replace(" ", "").replace("\t", "")
-                        match_status = SequenceMatcher(None, _a, _b).ratio() >= 0.85
+                        from app.services.match_service import compute_match
+                        match_status = compute_match(chasis_text, label_text)["match"]
                     sdb = SessionLocal()
                     record = InspectionRecord(
                         id=process_id,
