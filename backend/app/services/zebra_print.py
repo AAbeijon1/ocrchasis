@@ -53,18 +53,20 @@ def _safe(text: str, max_len: int = 40) -> str:
 def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
     """Genera el ZPL de una etiqueta de motor: texto + barcode Code128 + texto humano.
 
-    Etiqueta 50x25 mm => 400x200 dots.
-    El rollo tiene GAP entre etiquetas: usamos media tracking ^MN N (gap) para que
-    la impresora detecte el hueco con su sensor y se alinee al inicio de cada
-    etiqueta de forma autónoma (^LL = largo de la etiqueta real).
+    Rollo real (medido): etiqueta 53.5x25 mm, gap 2.9 mm.
+    Estrategia anti-desfase: la impresora avanza exactamente ^LL por trabajo, así
+    que ^LL se setea al PITCH total (alto + gap). El contenido se dibuja solo
+    dentro de la etiqueta (primeros 200 dots) y el gap queda al final sin
+    imprimir => cada impresión avanza una etiqueta completa y no se acumula error.
     """
-    w_dots = _dots(ZEBRA_LABEL_W_MM)
-    label_h_dots = _dots(ZEBRA_LABEL_H_MM)         # área imprimible de la etiqueta
+    w_dots = _dots(ZEBRA_LABEL_W_MM)                       # ancho real (53.5mm)
+    label_h_dots = _dots(ZEBRA_LABEL_H_MM)                 # alto etiqueta (25mm)
+    pitch_h_dots = _dots(ZEBRA_LABEL_H_MM + ZEBRA_GAP_MM)  # avance por etiqueta (27.9mm)
     margin = _dots(_MARGIN_MM)
     motor = _safe(motor_text)
     bc_val = _safe(barcode_text or motor_text or "")
 
-    media = "N" if ZEBRA_MEDIA_TYPE == "gap" else "C"
+    media = "C" if ZEBRA_MEDIA_TYPE == "continuous" else "N"
 
     # Terceras partes verticales del área de la etiqueta
     usable = label_h_dots - 2 * margin
@@ -81,7 +83,7 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
         zpl.append("~JC")
     zpl.append("^XA")
     zpl.append(f"^PW{w_dots}")
-    zpl.append(f"^LL{label_h_dots}")   # largo de la etiqueta (el sensor detecta el gap)
+    zpl.append(f"^LL{pitch_h_dots}")   # avance = pitch real (etiqueta + gap)
     zpl.append(f"^MN{media}")
     zpl.append("^LT0")
     if motor:
@@ -107,26 +109,16 @@ def print_zebra_label(motor_text: str, barcode_text: str | None = None) -> bool:
 
 
 def realign_media(feed_labels: int = 3) -> bool:
-    """Calibra el sensor de gap y avanza el rollo hasta una zona limpia.
+    """Avanza el rollo hasta una zona limpia (sin tocar el sensor).
 
-    Uso: cuando el rollo quedó desalineado o con impresiones parciales (colas de
-    etiquetas viejas en el margen). Envía ~JC (calibra el pitch real) en un job
-    separado y luego `feed_labels` etiquetas en blanco para empujar cualquier
-    residuo fuera del cabezal y quedar posicionados en el borde de una etiqueta.
+    Envía `feed_labels` etiquetas en blanco con el pitch real para empujar
+    cualquier residuo fuera del cabezal y quedar posicionados en el borde de una
+    etiqueta nueva. No usa ~JC (en continuous puede colgar la impresora).
     """
-    # ~JC = calibrate media: la Zebra mide el pitch real (etiqueta+gap) y alinea.
-    # Se envía SOLO (job separado) para no descolocar el siguiente formato.
-    try:
-        with socket.create_connection((ZEBRA_HOST, ZEBRA_PORT), timeout=10) as sock:
-            sock.sendall(b"~JC")
-            sock.sendall(b"\n")
-        log.info("Zebra: ~JC calibrado en %s:%s", ZEBRA_HOST, ZEBRA_PORT)
-    except Exception as e:
-        log.warning("Zebra ~JC failed: %s", e)
-        return False
-
-    # Avanzar etiquetas en blanco para descartar residuo y quedar en borde limpio.
-    blanks = "^XA^FS^XZ" * max(0, feed_labels)
+    pitch_h_dots = _dots(ZEBRA_LABEL_H_MM + ZEBRA_GAP_MM)
+    w_dots = _dots(ZEBRA_LABEL_W_MM)
+    blank = f"^XA^PW{w_dots}^LL{pitch_h_dots}^FS^XZ"
+    blanks = blank * max(0, feed_labels)
     try:
         with socket.create_connection((ZEBRA_HOST, ZEBRA_PORT), timeout=10) as sock:
             sock.sendall(blanks.encode("ascii"))

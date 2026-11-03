@@ -36,16 +36,17 @@ COOLDOWN_SEC = float(os.getenv("COOLDOWN_SEC", "2.0"))
 # Impresora Zebra (ZPL por TCP raw, puerto 9100)
 ZEBRA_HOST = os.getenv("ZEBRA_HOST", "localhost")
 ZEBRA_PORT = int(os.getenv("ZEBRA_PORT", "9100"))
-ZEBRA_LABEL_W_MM = int(os.getenv("ZEBRA_LABEL_W_MM", "50"))
-ZEBRA_LABEL_H_MM = int(os.getenv("ZEBRA_LABEL_H_MM", "25"))
-# Gap (hueco) entre etiquetas del rollo en mm. La impresora está en CONTINUOUS,
-# así que ^LL debe ser el PITCH total (etiqueta + gap) para que cada impresión
-# avance una etiqueta completa y quede alineada. Ajustar según el rollo real.
-ZEBRA_GAP_MM = float(os.getenv("ZEBRA_GAP_MM", "2"))
-# Media: "gap" (rollo con separación) o "continuous". "gap" => ^MN con sensor.
-ZEBRA_MEDIA_TYPE = os.getenv("ZEBRA_MEDIA_TYPE", "gap")
-# Calibrar el sensor de gap (^~JC). OJO: mandarlo en CADA impresión desalinea si
-# el ^LL no coincide con el pitch real del rollo. Default OFF: la impresora usa
-# su configuración (50x25mm). Activarlo solo si el desfasaje acumulativo persiste
-# y el rollo está cargado con la etiqueta en la posición de calibración.
+# Medidas reales del rollo (medidas a mano por el usuario):
+#  ancho 5,35cm | alto 2,5cm | gap (área no imprimible) 0,29cm
+ZEBRA_LABEL_W_MM = float(os.getenv("ZEBRA_LABEL_W_MM", "53.5"))
+ZEBRA_LABEL_H_MM = float(os.getenv("ZEBRA_LABEL_H_MM", "25"))
+# Gap (hueco) entre etiquetas del rollo en mm. El pitch real (avance por etiqueta)
+# es alto + gap = 25 + 2,9 = 27,9mm. ^LL se setea a ese pitch para que cada
+# impresión avance una etiqueta completa y no se acumule el desfase.
+ZEBRA_GAP_MM = float(os.getenv("ZEBRA_GAP_MM", "2.9"))
+# Media: "continuous" (avanza ^LL exacto, sin depender del sensor => más confiable
+# con el desfase) o "gap" (usa sensor de gap). Default continuous + ^LL=pitch.
+ZEBRA_MEDIA_TYPE = os.getenv("ZEBRA_MEDIA_TYPE", "continuous")
+# Calibrar el sensor de gap (^~JC). Default OFF: con continuous+^LL=pitch no hace
+# falta. Activarlo solo si se usa media "gap".
 ZEBRA_CALIBRATE = os.getenv("ZEBRA_CALIBRATE", "false").lower() in ("1", "true", "yes")
