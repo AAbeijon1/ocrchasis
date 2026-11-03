@@ -187,10 +187,12 @@ async def manual_save(
         )
         db.add(session)
         db.commit()
-        # NG: imprimir la etiqueta directo en la Zebra (sin diálogos)
+        # NG: imprimir la etiqueta con el NÚMERO DE MOTOR (fuente de verdad),
+        # no con el texto de la etiqueta mala.
+        printed = False
         if match is False:
             from app.services.zebra_print import print_zebra_label
-            print_zebra_label(motor_text, etiqueta_text)
+            printed = print_zebra_label(motor_text, motor_text)
         return {
             "success": True, "session_id": session_id,
             "motor_text": motor_text, "etiqueta_text": etiqueta_text,
@@ -198,6 +200,7 @@ async def manual_save(
             "motor_image_url": build_image_url(str(out_dir / "motor.jpg")),
             "etiqueta_image_url": build_image_url(str(out_dir / "etiqueta.jpg")),
             "do_print": (match is False),
+            "printed": printed,
         }
     except Exception as e:
         db.rollback()

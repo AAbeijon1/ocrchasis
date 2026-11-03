@@ -11,6 +11,7 @@ cada trabajo para que el sensor aprenda el pitch real del rollo.
 
 import logging
 import socket
+import time
 
 from app.config import (
     ZEBRA_HOST,
@@ -75,9 +76,9 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
     motor_y = margin
     motor_h = min(third - 8, 48)
     bc_y = margin + third + 8
-    bc_h = max(28, third - 24)
+    bc_h = max(29, int(round((third - 24) * 1.05)))  # ~5% mas alto
     txt_y = label_h_dots - margin - 16
-    txt_h = 14
+    txt_h = 15  # ~5% mas grande que 14
 
     zpl = []
     if ZEBRA_CALIBRATE:
@@ -102,17 +103,28 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
     return "".join(zpl)
 
 
-def print_zebra_label(motor_text: str, barcode_text: str | None = None) -> bool:
-    """Manda el ZPL a la impresora. Devuelve True si se envió OK (no espera el papel)."""
+def print_zebra_label(motor_text: str, barcode_text: str | None = None, retries: int = 2) -> bool:
+    """Manda el ZPL a la impresora. Devuelve True si se envió OK (no espera el papel).
+
+    Reintenta ante cortes/timeouts de red (la conexión WiFi de la Zebra es
+    intermitente). Si todos los intentos fallan, devuelve False y loguea.
+    """
     zpl = build_label_zpl(motor_text, barcode_text)
-    try:
-        with socket.create_connection((ZEBRA_HOST, ZEBRA_PORT), timeout=10) as sock:
-            sock.sendall(zpl.encode("ascii"))
-        log.info("Zebra: etiqueta enviada a %s:%s (motor=%s)", ZEBRA_HOST, ZEBRA_PORT, motor_text)
-        return True
-    except Exception as e:
-        log.warning("Zebra print failed: %s", e)
-        return False
+    data = zpl.encode("ascii")
+    last_err = None
+    for attempt in range(1, retries + 1):
+        try:
+            with socket.create_connection((ZEBRA_HOST, ZEBRA_PORT), timeout=5) as sock:
+                sock.sendall(data)
+            log.info("Zebra: etiqueta enviada a %s:%s (motor=%s intento=%s)",
+                     ZEBRA_HOST, ZEBRA_PORT, motor_text, attempt)
+            return True
+        except Exception as e:
+            last_err = e
+            log.warning("Zebra print intento %s/%s fallo: %s", attempt, retries, e)
+            time.sleep(0.4)
+    log.error("Zebra print FAILED tras %s intentos (%s): %s", retries, motor_text, last_err)
+    return False
 
 
 def realign_media(feed_labels: int = 3) -> bool:

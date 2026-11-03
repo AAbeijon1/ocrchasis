@@ -146,8 +146,7 @@ export default function useValidation({ results, currentFrame, done, processing,
     setPrintLoading(true)
     try {
       const motorNumber = validationResult?.motorText || motorFirstText || ''
-      const labelNumber = validationResult?.etiquetaText || motorNumber
-      const payload = { motor_text: motorNumber, barcode_text: labelNumber }
+      const payload = { motor_text: motorNumber, barcode_text: motorNumber }
       await axios.post(`${API_BASE}/api/v1/label/print`, payload, { timeout: 15000 })
     } catch {
       setValidationError('Error al imprimir en la Zebra')

@@ -36,10 +36,10 @@ def print_label(req: LabelPrintRequest):
     try:
         from app.services.zebra_print import print_zebra_label
         motor = (req.motor_text or "").strip()
-        bc = (req.barcode_text or motor).strip()
         if not motor:
             return {"success": False, "error": "Falta el número de motor"}
-        ok = print_zebra_label(motor, bc)
+        # La etiqueta impresa siempre lleva el NÚMERO DE MOTOR (fuente de verdad).
+        ok = print_zebra_label(motor, motor)
         if ok:
             return {"success": True, "printed": True}
         return {"success": False, "error": "No se pudo imprimir en la Zebra"}
@@ -61,7 +61,7 @@ def generate_label(req: LabelPrintRequest):
         c.setFillColorRGB(0.5, 0.5, 0.5)
         c.drawCentredString(w/2, h - 17*mm, datetime.now().strftime("%d/%m/%Y %H:%M"))
         motor = req.motor_text.strip()
-        bc_val = (req.barcode_text or motor).strip()
+        bc_val = motor  # la etiqueta siempre lleva el número de motor (fuente de verdad)
         c.setFont("Helvetica-Bold", 14)
         c.setFillColorRGB(0, 0, 0)
         c.drawCentredString(w/2, h - 28*mm, motor)

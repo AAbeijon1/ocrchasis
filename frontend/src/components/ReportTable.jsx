@@ -14,7 +14,7 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
     if (!motor) return
     try {
       await axios.post(`${API_BASE}/api/v1/label/print`, {
-        motor_text: motor, barcode_text: s.judged_text || s.ocr_text || s.barcode_text || motor,
+        motor_text: motor, barcode_text: motor,
       }, { timeout: 15000 })
     } catch { /* ignore */ }
   }

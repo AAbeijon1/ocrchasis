@@ -288,7 +288,7 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
       form.append('etiqueta_file', pendingPreview.blob, 'etiqueta.jpg')
       form.append('motor_text', motorCrop.text)
       form.append('etiqueta_text', pendingPreview.text)
-      const res = await axios.post(`${API_BASE}/api/v1/preview/manual-save`, form, { timeout: 20000 })
+      const res = await axios.post(`${API_BASE}/api/v1/preview/manual-save`, form, { timeout: 30000 })
       if (res.data?.success) {
         setResult(res.data)
         setStep('done')
@@ -316,7 +316,8 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
 
   const handlePrintResult = useCallback(async () => {
     if (!result?.motor_text) return
-    await printToZebra(result.motor_text, result.etiqueta_text || result.motor_text)
+    // La etiqueta impresa lleva el NÚMERO DE MOTOR (fuente de verdad).
+    await printToZebra(result.motor_text, result.motor_text)
   }, [result, printToZebra])
 
   // NOTA: la impresión en NG la hace el BACKEND al persistir (manual_save).
@@ -326,7 +327,8 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
   const handleReprint = useCallback(async (s) => {
     const motor = s.motor_text || ''
     if (!motor) return
-    await printToZebra(motor, s.judged_text || s.label_text || s.barcode_text || motor)
+    // Reimpresión: la etiqueta lleva el NÚMERO DE MOTOR.
+    await printToZebra(motor, motor)
   }, [printToZebra])
 
   const handleAlign = useCallback(async () => {
@@ -470,6 +472,15 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
                 <div className="font-mono font-bold text-base text-dragon-yellow break-all">{result.etiqueta_text || ''}</div>
                 {typeof result.similarity === 'number' && (
                   <div className="mt-1 text-[10px] text-dragon-gray3 font-mono">similitud {(result.similarity * 100).toFixed(0)}%</div>
+                )}
+                {result.match === false && (
+                  result.printed === false ? (
+                    <div className="mt-2 text-[11px] font-bold text-dragon-red bg-dragon-red/10 border border-dragon-red/40 rounded px-2 py-1">
+                      NO SE PUDO IMPRIMIR · Tocá IMPRIMIR o revisá la impresora
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-[11px] font-bold text-dragon-yellow">ETIQUETA ENVIADA A IMPRIMIR</div>
+                  )
                 )}
                 <div className="mt-3 flex gap-2">
                   <button onClick={handleReset} className="flex-1 h-10 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">

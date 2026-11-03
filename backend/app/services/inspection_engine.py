@@ -389,7 +389,8 @@ class InspectionEngine:
                 self._do_print = (self.match is False)
                 if self._do_print:
                     from app.services.zebra_print import print_zebra_label
-                    print_zebra_label(self.motor_text, self.label_text or self.barcode_text)
+                    # La etiqueta impresa lleva el NÚMERO DE MOTOR (fuente de verdad).
+                    print_zebra_label(self.motor_text, self.motor_text)
             finally:
                 db.close()
         except Exception as e:
