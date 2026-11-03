@@ -20,6 +20,7 @@ from app.config import (
     ZEBRA_GAP_MM,
     ZEBRA_MEDIA_TYPE,
     ZEBRA_CALIBRATE,
+    ZEBRA_BARCODE_MODULE,
 )
 
 log = logging.getLogger("motor-inspection")
@@ -89,7 +90,13 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
     if motor:
         zpl.append(f"^FO{margin},{motor_y}^A0N,{motor_h},{motor_h}^FD{motor}^FS")
     if bc_val:
-        zpl.append(f"^FO{margin},{bc_y}^BCN,{bc_h},Y,N,N^FD{bc_val}^FS")
+        # Ancho de módulo angosto (^BY) para que el barcode no ocupe todo el ancho
+        # y quede quiet-zone a los lados; centrado horizontalmente.
+        module = ZEBRA_BARCODE_MODULE
+        bc_est_w = (11 * len(bc_val) + 35) * module
+        bc_x = max(margin, (w_dots - bc_est_w) // 2)
+        zpl.append(f"^BY{module},2,{bc_h}")
+        zpl.append(f"^FO{bc_x},{bc_y}^BCN,{bc_h},Y,N,N^FD{bc_val}^FS")
         zpl.append(f"^FO{margin},{txt_y}^A0N,{txt_h},{txt_h}^FD{bc_val}^FS")
     zpl.append("^XZ")
     return "".join(zpl)
