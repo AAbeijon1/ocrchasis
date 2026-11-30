@@ -23,6 +23,7 @@ from app.config import (
     ZEBRA_CALIBRATE,
     ZEBRA_BARCODE_MODULE,
 )
+from app.services.label_text import normalize_motor
 
 log = logging.getLogger("motor-inspection")
 
@@ -37,22 +38,25 @@ def _dots(mm: float) -> int:
     return int(round(mm * _DOTS_PER_MM))
 
 
-def _safe(text: str, max_len: int = 40) -> str:
-    """Limpia el texto para ZPL (solo ASCII imprimible, sin ^ ni ~ que son comandos)."""
-    if not text:
-        return ""
+def _zpl_escape(text: str) -> str:
+    """Escapa datos de campo para ZPL usando ^FH (hex) cuando hace falta.
+
+    Con la regla de impresión los datos ya son ASCII imprimible, pero pueden
+    contener '^', '~' o '_' que ZPL interpreta como comandos/indicador. Se
+    codifican como _HH para no perder ningún carácter.
+    """
     out = []
-    for ch in str(text):
-        if ch in ("^", "~"):
-            continue
+    for ch in text:
         code = ord(ch)
-        if 32 <= code <= 126:
+        if ch in "^~_" or code < 32 or code > 126:
+            out.append(f"_{code:02X}")
+        else:
             out.append(ch)
-    cleaned = "".join(out)
-    return cleaned[:max_len]
+    return "".join(out)
 
 
-def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
+def build_label_zpl(motor_text: str, barcode_text: str | None = None,
+                    caption: str | None = None) -> str:
     """Genera el ZPL de una etiqueta de motor: texto + barcode Code128 + texto humano.
 
     Rollo real (medido): etiqueta 53.5x25 mm, gap 2.9 mm.
@@ -60,13 +64,19 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
     que ^LL se setea al PITCH total (alto + gap). El contenido se dibuja solo
     dentro de la etiqueta (primeros 200 dots) y el gap queda al final sin
     imprimir => cada impresión avanza una etiqueta completa y no se acumula error.
+
+    `caption` es opcional (ej. "CASO 1" para una hoja de prueba); no forma parte
+    del número impreso.
     """
     w_dots = _dots(ZEBRA_LABEL_W_MM)                       # ancho real (53.5mm)
     label_h_dots = _dots(ZEBRA_LABEL_H_MM)                 # alto etiqueta (25mm)
     pitch_h_dots = _dots(ZEBRA_LABEL_H_MM + ZEBRA_GAP_MM)  # avance por etiqueta (27.9mm)
     margin = _dots(_MARGIN_MM)
-    motor = _safe(motor_text)
-    bc_val = _safe(barcode_text or motor_text or "")
+    motor = normalize_motor(motor_text)[0]
+    bc_val = normalize_motor(barcode_text if barcode_text is not None else motor_text)[0]
+    # El caption es texto propio (no el número grabado): se mantiene tal cual,
+    # solo se escapa para ZPL.
+    cap = caption or ""
 
     media = "C" if ZEBRA_MEDIA_TYPE == "continuous" else "N"
 
@@ -88,8 +98,10 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
     zpl.append(f"^LL{pitch_h_dots}")   # avance = pitch real (etiqueta + gap)
     zpl.append(f"^MN{media}")
     zpl.append("^LT0")
+    if cap:
+        zpl.append(f"^FO{margin},2^A0N,12,12^FH^FD{_zpl_escape(cap)}^FS")
     if motor:
-        zpl.append(f"^FO{margin},{motor_y}^A0N,{motor_h},{motor_h}^FD{motor}^FS")
+        zpl.append(f"^FO{margin},{motor_y}^A0N,{motor_h},{motor_h}^FH^FD{_zpl_escape(motor)}^FS")
     if bc_val:
         # Ancho de módulo angosto (^BY) para que el barcode no ocupe todo el ancho
         # y quede quiet-zone a los lados; centrado horizontalmente.
@@ -97,19 +109,33 @@ def build_label_zpl(motor_text: str, barcode_text: str | None = None) -> str:
         bc_est_w = (11 * len(bc_val) + 35) * module
         bc_x = max(margin, (w_dots - bc_est_w) // 2)
         zpl.append(f"^BY{module},2,{bc_h}")
-        zpl.append(f"^FO{bc_x},{bc_y}^BCN,{bc_h},Y,N,N^FD{bc_val}^FS")
-        zpl.append(f"^FO{margin},{txt_y}^A0N,{txt_h},{txt_h}^FD{bc_val}^FS")
+        zpl.append(f"^FO{bc_x},{bc_y}^BCN,{bc_h},Y,N,N^FH^FD{_zpl_escape(bc_val)}^FS")
+        zpl.append(f"^FO{margin},{txt_y}^A0N,{txt_h},{txt_h}^FH^FD{_zpl_escape(bc_val)}^FS")
     zpl.append("^XZ")
     return "".join(zpl)
 
 
-def print_zebra_label(motor_text: str, barcode_text: str | None = None, retries: int = 2) -> bool:
+def print_zebra_label(motor_text: str, barcode_text: str | None = None,
+                      retries: int = 2, caption: str | None = None) -> bool:
     """Manda el ZPL a la impresora. Devuelve True si se envió OK (no espera el papel).
 
     Reintenta ante cortes/timeouts de red (la conexión WiFi de la Zebra es
     intermitente). Si todos los intentos fallan, devuelve False y loguea.
+
+    Antes de imprimir aplica la regla de caracteres (label_text.normalize_motor)
+    y deja constancia de los caracteres no ASCII omitidos.
     """
-    zpl = build_label_zpl(motor_text, barcode_text)
+    motor, omitted = normalize_motor(motor_text)
+    if omitted:
+        log.warning(
+            "Zebra: caracteres no ASCII omitidos en motor %r: %r (no se sustituyen)",
+            motor_text, omitted,
+        )
+    if not motor:
+        log.error("Zebra: número de motor vacío tras normalizar (%r); no se imprime", motor_text)
+        return False
+
+    zpl = build_label_zpl(motor_text, barcode_text, caption=caption)
     data = zpl.encode("ascii")
     last_err = None
     for attempt in range(1, retries + 1):

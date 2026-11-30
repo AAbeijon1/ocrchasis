@@ -34,15 +34,29 @@ def align_label():
 def print_label(req: LabelPrintRequest):
     """Imprime la etiqueta directo en la Zebra (ZPL por TCP), sin PDF ni diálogos."""
     try:
+        from app.services.label_text import normalize_motor
         from app.services.zebra_print import print_zebra_label
-        motor = (req.motor_text or "").strip()
-        if not motor:
+        motor_raw = (req.motor_text or "").strip()
+        if not motor_raw:
             return {"success": False, "error": "Falta el número de motor"}
+        # Regla de impresión: se transcribe el grabado tal cual (ASCII), se
+        # quitan espacios y se omiten los caracteres no ASCII sin sustituirlos.
+        motor, omitted = normalize_motor(motor_raw)
+        if not motor:
+            return {
+                "success": False,
+                "error": "El número de motor no contiene caracteres ASCII imprimibles",
+                "omitted": omitted,
+            }
         # La etiqueta impresa siempre lleva el NÚMERO DE MOTOR (fuente de verdad).
         ok = print_zebra_label(motor, motor)
         if ok:
-            return {"success": True, "printed": True}
-        return {"success": False, "error": "No se pudo imprimir en la Zebra"}
+            return {
+                "success": True, "printed": True,
+                "normalized_motor": motor, "omitted": omitted,
+            }
+        return {"success": False, "error": "No se pudo imprimir en la Zebra",
+                "normalized_motor": motor, "omitted": omitted}
     except Exception as e:
         log.warning(f"print_label error: {e}")
         return {"success": False, "error": str(e)}

@@ -51,5 +51,5 @@ ZEBRA_MEDIA_TYPE = os.getenv("ZEBRA_MEDIA_TYPE", "continuous")
 # falta. Activarlo solo si se usa media "gap".
 ZEBRA_CALIBRATE = os.getenv("ZEBRA_CALIBRATE", "false").lower() in ("1", "true", "yes")
 # Ancho de módulo del código de barras (dots). Menor = código más angosto y con
-# más "quiet zone" a los lados para que el lector lo detecte. 1..3 (default 1).
-ZEBRA_BARCODE_MODULE = max(1, min(3, int(os.getenv("ZEBRA_BARCODE_MODULE", "1"))))
+# más "quiet zone" a los lados para que el lector lo detecte. 1..3 (default 2).
+ZEBRA_BARCODE_MODULE = max(1, min(3, int(os.getenv("ZEBRA_BARCODE_MODULE", "2"))))
