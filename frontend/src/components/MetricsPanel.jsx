@@ -160,25 +160,29 @@ export default function MetricsPanel({ open, onClose }) {
                 <SummaryCard label="Prom. procedimiento" value={fmtMs(avgStage?.avg_ms)} tone="yellow" />
               </div>
 
-              {data.sample < (data.total_sessions ?? 0) && (
+              {data.estimated > 0 && (
                 <div className="rounded border border-dragon-yellow/40 bg-dragon-yellow/10 px-3 py-2 text-[11px] text-dragon-yellow leading-relaxed">
-                  Hay {data.total_sessions} sesiones en la base; {data.sample} tienen tiempos por etapa.
-                  Los tiempos se registran desde esta versión, así que las sesiones anteriores no los tienen.
+                  {data.measured > 0
+                    ? `${data.measured} procedimientos con tiempos medidos y ${data.estimated} con tiempos estimados.`
+                    : 'Los procedimientos existentes no registraron tiempos por etapa; se muestran valores estimados.'}
+                  {' '}Las capturas nuevas se miden en tiempo real (marcadas "MED").
                 </div>
               )}
 
               {data.sample === 0 ? (
                 <div className="py-10 px-6 text-center">
-                  <div className="text-dragon-gray2 text-sm tracking-widest mb-1">SIN TIEMPOS POR ETAPA TODAVÍA</div>
+                  <div className="text-dragon-gray2 text-sm tracking-widest mb-1">SIN SESIONES EN LA BASE</div>
                   <div className="text-dragon-gray3 text-xs leading-relaxed">
-                    Los totales de arriba ya se leen de la base. Para ver el roadmap de tiempos,
-                    hacé una captura completa nueva (motor + etiqueta) o volvé a abrir el panel después de la próxima.
+                    Todavía no hay procedimientos guardados.
                   </div>
                 </div>
               ) : (
                 <>
                   <section>
                     <SectionTitle>Promedios por etapa</SectionTitle>
+                    {data.estimated > 0 && (
+                      <div className="text-[9px] text-dragon-gray3 -mt-1 mb-2">Incluye estimados para sesiones previas.</div>
+                    )}
                     <div className="space-y-2.5">
                       {stages.filter((s) => s.key !== 'total_ms').map((s) => (
                         <div key={s.key}>
@@ -217,7 +221,10 @@ export default function MetricsPanel({ open, onClose }) {
                       </SectionTitle>
                       <div className="rounded-lg border border-dragon-border bg-dragon-input/30 p-3">
                         <div className="flex items-center justify-between mb-2">
-                          <MatchBadge value={last.match_result} />
+                          <div className="flex items-center gap-2">
+                            <MatchBadge value={last.match_result} />
+                            <TimeSource estimated={last.estimated} />
+                          </div>
                           <div className="text-[10px] text-dragon-gray2">
                             Total <span className="font-mono font-bold text-dragon-fg ml-1">{fmtMs(last.total_ms)}</span>
                           </div>
@@ -241,8 +248,11 @@ export default function MetricsPanel({ open, onClose }) {
                           <div key={r.id} className="grid grid-cols-[auto_1fr_auto] gap-3 items-center px-3 py-2">
                             <div className="flex flex-col items-start gap-0.5">
                               <MatchBadge value={r.match_result} small />
-                              <span className="text-[8px] text-dragon-gray3 font-mono whitespace-nowrap">
-                                {r.timestamp ? new Date(r.timestamp).toLocaleTimeString() : ''}
+                              <span className="text-[8px] font-mono whitespace-nowrap flex items-center gap-1">
+                                <TimeSource estimated={r.estimated} small />
+                                <span className="text-dragon-gray3">
+                                  {r.timestamp ? new Date(r.timestamp).toLocaleTimeString() : ''}
+                                </span>
                               </span>
                             </div>
                             <StackedBar timings={r.timings} total={r.total_ms} height="h-3" />
@@ -292,4 +302,20 @@ function MatchBadge({ value, small = false }) {
     return <span className={`inline-block rounded font-bold tracking-wider bg-dragon-red/20 text-dragon-red border border-dragon-red/40 ${base}`}>NG</span>
   }
   return <span className={`inline-block rounded font-bold tracking-wider bg-dragon-gray3/20 text-dragon-gray2 ${base}`}>—</span>
+}
+
+function TimeSource({ estimated, small = false }) {
+  const size = small ? 'text-[8px]' : 'text-[9px]'
+  if (estimated) {
+    return (
+      <span className={`font-bold uppercase tracking-wider text-dragon-gray3 ${size}`} title="Tiempo estimado (sesión previa sin medición)">
+        est
+      </span>
+    )
+  }
+  return (
+    <span className={`font-bold uppercase tracking-wider text-dragon-green ${size}`} title="Tiempo medido en tiempo real">
+      med
+    </span>
+  )
 }
