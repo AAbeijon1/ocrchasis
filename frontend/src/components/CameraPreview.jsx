@@ -10,7 +10,7 @@ const DRAGON_BG = '#1D1C19'
 // Recuadro guía en coordenadas relativas del frame (el usuario alinea el número ahí)
 const GUIDE = { x0: 0.15, y0: 0.32, x1: 0.85, y1: 0.68 }
 
-export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrlChange, readerMode = false }) {
+export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrlChange, onOpenMetrics, readerMode = false }) {
   const videoRef = useRef(null)
   const displayCanvasRef = useRef(null)
   const dispSrcRef = useRef(null)
@@ -20,6 +20,8 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
   const pickedRef = useRef(null)
   const streamRef = useRef(null)
   const printedRef = useRef(null)
+  const timingsRef = useRef({})
+  const previewShownAtRef = useRef(0)
 
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
@@ -239,17 +241,26 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     if (stage !== 'aim') return
     const crop = captureCrop()
     if (!crop) { setOcrError('No se pudo capturar el recuadro'); return }
+    if (step === 'motor') {
+      // Nuevo ciclo: reiniciar el roadmap de tiempos del procedimiento.
+      timingsRef.current = { flow: 'manual', _cycleStart: performance.now() }
+    }
     setStage('loading')
     setOcrError(null)
+    const tRead = performance.now()
     try {
       const blob = await cropToBlob(crop)
       const form = new FormData()
       form.append('file', blob, 'crop.jpg')
       form.append('kind', step)
       const res = await axios.post(`${API_BASE}/api/v1/preview/manual-read`, form, { timeout: 60000 })
+      const readMs = Math.round(performance.now() - tRead)
+      if (step === 'motor') timingsRef.current.deteccion_motor_ms = readMs
+      else timingsRef.current.deteccion_etiqueta_ms = readMs
       const text = (res.data && res.data.text || '').trim()
       if (res.data?.success && text) {
         setPendingPreview({ kind: step, url: crop.toDataURL('image/jpeg', 0.92), text, blob })
+        previewShownAtRef.current = performance.now()
         setStage('preview')
       } else {
         setOcrError(step === 'motor' ? 'No se leyó el número de MOTOR. Reintente encuadrando mejor.' : 'No se leyó el número de ETIQUETA. Reintente encuadrando mejor.')
@@ -269,7 +280,10 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
 
   const handlePreviewConfirm = useCallback(async () => {
     if (!pendingPreview) return
+    const now = performance.now()
+    const confirmMs = previewShownAtRef.current ? Math.round(now - previewShownAtRef.current) : 0
     if (pendingPreview.kind === 'motor') {
+      timingsRef.current.confirmacion_motor_ms = confirmMs
       setMotorCrop({ text: pendingPreview.text, blob: pendingPreview.blob })
       setPendingPreview(null)
       setOcrError(null)
@@ -277,18 +291,25 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
       setStage('aim')
       return
     }
+    timingsRef.current.confirmacion_etiqueta_ms = confirmMs
     // etiqueta confirmada: armar la sesión completa
     setLabelCrop({ text: pendingPreview.text, blob: pendingPreview.blob })
     setPendingPreview(null)
     setStage('loading')
     setOcrError(null)
+    const tSave = performance.now()
+    const cycleStart = timingsRef.current._cycleStart || tSave
+    const payloadTimings = { ...timingsRef.current, total_ms: Math.round(tSave - cycleStart) }
+    delete payloadTimings._cycleStart
     try {
       const form = new FormData()
       form.append('motor_file', motorCrop.blob, 'motor.jpg')
       form.append('etiqueta_file', pendingPreview.blob, 'etiqueta.jpg')
       form.append('motor_text', motorCrop.text)
       form.append('etiqueta_text', pendingPreview.text)
+      form.append('timings', JSON.stringify(payloadTimings))
       const res = await axios.post(`${API_BASE}/api/v1/preview/manual-save`, form, { timeout: 30000 })
+      timingsRef.current.guardado_ms = Math.round(performance.now() - tSave)
       if (res.data?.success) {
         setResult(res.data)
         setStep('done')
@@ -346,6 +367,8 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     setResult(null)
     setOcrError(null)
     printedRef.current = null
+    timingsRef.current = {}
+    previewShownAtRef.current = 0
   }, [])
 
   // Modo lector: tras mostrar el resultado un instante, resetea solo a la
@@ -376,6 +399,11 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
         <span className={`text-[10px] tracking-wider truncate min-w-0 ${busy ? 'text-dragon-yellow' : 'text-dragon-green'}`}>
           {busy ? 'PROCESANDO...' : (step === 'motor' ? 'PASO 1/2 · MOTOR' : step === 'etiqueta' ? 'PASO 2/2 · ETIQUETA' : 'COMPLETADO')}
         </span>
+        {onOpenMetrics && (
+          <button onClick={onOpenMetrics} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2 shrink-0">
+            MÉTRICAS
+          </button>
+        )}
         <button onClick={onClose} className="h-8 px-3 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-red border border-dragon-red/40 hover:bg-dragon-border2 shrink-0">
           CERRAR
         </button>

@@ -1,4 +1,4 @@
-export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress, onOpenCamera, onOpenRtsp }) {
+export default function TopBar({ files, processing, showHistory, onSelect, onReset, onToggleHistory, progress, onOpenCamera, onOpenRtsp, onOpenMetrics }) {
   const fileCount = files.length
   const hasFiles = fileCount > 0
   const label = !hasFiles ? 'SELECCIONAR' : `${fileCount} archivo${fileCount !== 1 ? 's' : ''}`
@@ -57,6 +57,13 @@ export default function TopBar({ files, processing, showHistory, onSelect, onRes
         className={`max-md:hidden ${btnBase} ${processing ? btnDisabled : 'bg-dragon-border text-dragon-blue border border-dragon-blue/40 hover:bg-dragon-border2 hover:border-dragon-blue/60 active:bg-dragon-border2'}`}
       >
         <span className="mr-1.5">&#128269;</span> RTSP
+      </button>
+
+      <button
+        onClick={onOpenMetrics}
+        className={`max-md:hidden ${btnBase} bg-dragon-border text-dragon-yellow border border-dragon-yellow/40 hover:bg-dragon-border2 hover:border-dragon-yellow/60 active:bg-dragon-border2`}
+      >
+        MÉTRICAS
       </button>
 
       <button

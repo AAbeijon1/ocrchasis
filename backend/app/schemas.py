@@ -129,6 +129,7 @@ class SaveSessionRequest(BaseModel):
     similarity: float | None = None
     label_image_url: str | None = None
     motor_image_url: str | None = None
+    timings: dict | None = None
 
 
 class SessionReportItem(BaseModel):

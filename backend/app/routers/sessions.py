@@ -24,6 +24,7 @@ def save_session(req: SaveSessionRequest, db: Session = Depends(get_db)):
             ocr_text=req.ocr_text, motor_text=req.motor_text,
             match_result=req.match_result, similarity=req.similarity,
             label_image_url=req.label_image_url, motor_image_url=req.motor_image_url,
+            timings_json=json.dumps(req.timings) if req.timings else None,
         )
         db.add(session)
         db.commit()

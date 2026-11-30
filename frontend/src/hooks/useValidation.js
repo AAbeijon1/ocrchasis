@@ -58,10 +58,12 @@ export default function useValidation({ results, currentFrame, done, processing,
     setValidationStep('processing')
     setValidationError(null)
     setValidationResult(null)
+    const tInspect = performance.now()
     try {
       const form = new FormData()
       form.append('file', file)
       const res = await axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
+      const labelMs = Math.round(performance.now() - tInspect)
       if (res.data.success && res.data.data) {
         const labelText = res.data.data.judged_text || res.data.data.ocr_text || ''
         const barcodeTextVal = res.data.data.barcode_text || ''
@@ -79,6 +81,7 @@ export default function useValidation({ results, currentFrame, done, processing,
             judged_text: res.data.data.judged_text || labelText, ocr_text: labelText,
             motor_text: motorFirstText, match_result: match, similarity,
             label_image_url: res.data.data.image_url, motor_image_url: motorFirstImageUrl,
+            timings: { flow: 'archivos', deteccion_etiqueta_ms: labelMs },
           }, { timeout: 10000 }).finally(() => fetchSessions())
         }
       } else {
@@ -94,10 +97,13 @@ export default function useValidation({ results, currentFrame, done, processing,
     setValidationStep('processing')
     setValidationError(null)
     setValidationResult(null)
+    const tProcedure = performance.now()
     try {
       const motForm = new FormData()
       motForm.append('file', motorFile)
+      const tMotor = performance.now()
       const motRes = await axios.post(`${API_BASE}/api/v1/inspect`, motForm, { timeout: 60000 })
+      const motorMs = Math.round(performance.now() - tMotor)
       if (!motRes.data.success || !motRes.data.data) {
         throw new Error('No se pudo procesar la imagen del motor')
       }
@@ -111,7 +117,9 @@ export default function useValidation({ results, currentFrame, done, processing,
 
       const labForm = new FormData()
       labForm.append('file', labelFile)
+      const tLabel = performance.now()
       const labRes = await axios.post(`${API_BASE}/api/v1/inspect-label`, labForm, { timeout: 30000 })
+      const labelMs = Math.round(performance.now() - tLabel)
       if (!labRes.data.success || !labRes.data.data) {
         throw new Error('No se pudo procesar la imagen de la etiqueta')
       }
@@ -135,6 +143,12 @@ export default function useValidation({ results, currentFrame, done, processing,
         judged_text: labRes.data.data.judged_text || labelText, ocr_text: labelText,
         motor_text: motorText, match_result: match, similarity,
         label_image_url: labRes.data.data.image_url, motor_image_url: motorImg,
+        timings: {
+          flow: 'archivos',
+          deteccion_motor_ms: motorMs,
+          deteccion_etiqueta_ms: labelMs,
+          total_ms: Math.round(performance.now() - tProcedure),
+        },
       }, { timeout: 10000 }).finally(() => fetchSessions())
     } catch (err) {
       setValidationError(err.response?.data?.detail || err.message || 'Error de conexión')

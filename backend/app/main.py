@@ -19,7 +19,7 @@ if _backend_root not in sys.path:
 
 from app.config import UPLOAD_DIR, OUTPUT_DIR, FRONTEND_DIR, OPENROUTER_API_KEY, PORT
 from app.database import engine, Base
-from app.routers import inspect, process, sessions, results, streams, label, preview, rtsp
+from app.routers import inspect, process, sessions, results, streams, label, preview, rtsp, metrics
 from app.services.video_processor import list_streams, stop_stream
 
 logging.basicConfig(
@@ -83,7 +83,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in [inspect, process, sessions, results, streams, label, preview, rtsp]:
+for r in [inspect, process, sessions, results, streams, label, preview, rtsp, metrics]:
     app.include_router(r.router)
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -107,6 +107,7 @@ def _run_migrations(conn):
         "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS judged_text VARCHAR",
         "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS ocr_text VARCHAR",
         "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS motor_text VARCHAR",
+        "ALTER TABLE validation_sessions ADD COLUMN IF NOT EXISTS timings_json TEXT",
     ]
     for stmt in migrations:
         try:

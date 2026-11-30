@@ -51,3 +51,4 @@ class ValidationSession(Base):
     similarity: Mapped[float] = mapped_column(Float, nullable=True)
     label_image_url: Mapped[str] = mapped_column(String(512), nullable=True)
     motor_image_url: Mapped[str] = mapped_column(String(512), nullable=True)
+    timings_json: Mapped[str] = mapped_column(Text, nullable=True)

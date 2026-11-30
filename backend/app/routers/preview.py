@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import logging
 import threading
 import time
@@ -123,6 +124,7 @@ async def manual_save(
     etiqueta_file: UploadFile = File(...),
     motor_text: str = Form(""),
     etiqueta_text: str = Form(""),
+    timings: str = Form("{}"),
 ):
     """Persiste una sesión manual (motor + etiqueta leídos por OpenRouter)."""
     import uuid
@@ -134,6 +136,14 @@ async def manual_save(
     from app.database import SessionLocal
     from app.models import InspectionRecord, ValidationSession
     from app.services.router_helpers import build_image_url
+
+    t_req = time.perf_counter()
+    try:
+        timings_data = json.loads(timings) if timings else {}
+        if not isinstance(timings_data, dict):
+            timings_data = {}
+    except Exception:
+        timings_data = {}
 
     motor_bytes = await motor_file.read()
     etiqueta_bytes = await etiqueta_file.read()
@@ -184,6 +194,7 @@ async def manual_save(
             motor_text=motor_text, match_result=match, similarity=similarity,
             label_image_url=build_image_url(str(out_dir / "etiqueta.jpg")),
             motor_image_url=build_image_url(str(out_dir / "motor.jpg")),
+            timings_json=json.dumps(timings_data) if timings_data else None,
         )
         db.add(session)
         db.commit()
@@ -191,8 +202,34 @@ async def manual_save(
         # no con el texto de la etiqueta mala.
         printed = False
         if match is False:
-            from app.services.zebra_print import print_zebra_label
-            printed = print_zebra_label(motor_text, motor_text)
+            try:
+                from app.services.zebra_print import print_zebra_label
+                t_print = time.perf_counter()
+                printed = print_zebra_label(motor_text, motor_text)
+                timings_data["impresion_ms"] = round(
+                    (time.perf_counter() - t_print) * 1000, 1
+                )
+            except Exception as pe:
+                log.warning("manual_save print failed: %s", pe)
+        server_ms = round((time.perf_counter() - t_req) * 1000, 1)
+        timings_data["flow"] = timings_data.get("flow") or "manual"
+        try:
+            client_total = float(timings_data.get("total_ms") or 0)
+        except (TypeError, ValueError):
+            client_total = 0.0
+        try:
+            print_ms = float(timings_data.get("impresion_ms") or 0)
+        except (TypeError, ValueError):
+            print_ms = 0.0
+        timings_data["server_ms"] = server_ms
+        # Guardado = trabajo de servidor (decodificar, persisitir, subir) sin impresión.
+        timings_data["guardado_ms"] = round(max(0.0, server_ms - print_ms), 1)
+        timings_data["total_ms"] = round(client_total + server_ms, 1)
+        try:
+            session.timings_json = json.dumps(timings_data)
+            db.commit()
+        except Exception as te:
+            log.warning("manual_save timings update failed: %s", te)
         return {
             "success": True, "session_id": session_id,
             "motor_text": motor_text, "etiqueta_text": etiqueta_text,
@@ -201,6 +238,7 @@ async def manual_save(
             "etiqueta_image_url": build_image_url(str(out_dir / "etiqueta.jpg")),
             "do_print": (match is False),
             "printed": printed,
+            "timings": timings_data,
         }
     except Exception as e:
         db.rollback()

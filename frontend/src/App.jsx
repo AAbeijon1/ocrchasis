@@ -10,6 +10,7 @@ import ValidationResult from './components/ValidationResult.jsx'
 import PrintConfirm from './components/PrintConfirm.jsx'
 import ComparisonModal from './components/ComparisonModal.jsx'
 import CameraPreview from './components/CameraPreview.jsx'
+import MetricsPanel from './components/MetricsPanel.jsx'
 import useProcess from './hooks/useProcess.js'
 import useValidation from './hooks/useValidation.js'
 import useSessions from './hooks/useSessions.js'
@@ -31,6 +32,7 @@ export default function App() {
   const [error, setError] = useState(null)
   const [showCamera, setShowCamera] = useState(false)
   const [rtspUrl, setRtspUrl] = useState('')
+  const [showMetrics, setShowMetrics] = useState(false)
 
   const handleOpenRtsp = useCallback(() => {
     setShowCamera(true)
@@ -117,6 +119,7 @@ export default function App() {
           progress={proc.progress}
           onOpenCamera={() => setShowCamera(true)}
           onOpenRtsp={handleOpenRtsp}
+          onOpenMetrics={() => setShowMetrics(true)}
         />
       )}
 
@@ -138,19 +141,28 @@ export default function App() {
             onClose={() => { setShowCamera(false); setRtspUrl('') }}
             rtspUrl={rtspUrl}
             onRtspUrlChange={setRtspUrl}
+            onOpenMetrics={() => setShowMetrics(true)}
             readerMode
           />
         ) : (
-          <button
-            onClick={() => setShowCamera(true)}
-            className="w-full h-full flex flex-col items-center justify-center gap-5 bg-dragon-bg active:scale-95 select-none cursor-pointer"
-          >
-            <div className="w-36 h-36 rounded-full border-4 border-dragon-green/70 bg-dragon-surface flex items-center justify-center shadow-[0_0_30px_rgba(135,169,135,0.5)]">
-              <span className="text-6xl leading-none" style={{ filter: 'grayscale(0.1)' }}>&#128247;</span>
-            </div>
-            <div className="text-dragon-green text-base tracking-[0.25em] font-bold animate-pulse">TOCAR PARA ESCANEAR</div>
-            <div className="text-dragon-gray3 text-[10px] tracking-wider">MOTOR + ETIQUETA</div>
-          </button>
+          <div className="relative w-full h-full">
+            <button
+              onClick={() => setShowCamera(true)}
+              className="w-full h-full flex flex-col items-center justify-center gap-5 bg-dragon-bg active:scale-95 select-none cursor-pointer"
+            >
+              <div className="w-36 h-36 rounded-full border-4 border-dragon-green/70 bg-dragon-surface flex items-center justify-center shadow-[0_0_30px_rgba(135,169,135,0.5)]">
+                <span className="text-6xl leading-none" style={{ filter: 'grayscale(0.1)' }}>&#128247;</span>
+              </div>
+              <div className="text-dragon-green text-base tracking-[0.25em] font-bold animate-pulse">TOCAR PARA ESCANEAR</div>
+              <div className="text-dragon-gray3 text-[10px] tracking-wider">MOTOR + ETIQUETA</div>
+            </button>
+            <button
+              onClick={() => setShowMetrics(true)}
+              className="absolute bottom-6 left-1/2 -translate-x-1/2 h-11 px-7 rounded-full text-xs font-bold tracking-[0.2em] bg-dragon-surface text-dragon-yellow border border-dragon-yellow/50 shadow-lg active:scale-95"
+            >
+              MÉTRICAS
+            </button>
+          </div>
         )
       ) : (
         <DesktopLayout
@@ -204,6 +216,8 @@ export default function App() {
           onClose={() => val.setShowComparison(false)}
         />
       )}
+
+      <MetricsPanel open={showMetrics} onClose={() => setShowMetrics(false)} />
     </div>
   )
 }
