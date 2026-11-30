@@ -151,99 +151,109 @@ export default function MetricsPanel({ open, onClose }) {
             <div className="py-16 text-center text-dragon-gray2 text-sm tracking-widest animate-pulse">CARGANDO MÉTRICAS...</div>
           )}
 
-          {data && data.sample === 0 && (
-            <div className="py-14 px-6 text-center">
-              <div className="text-dragon-gray2 text-sm tracking-widest mb-1">SIN DATOS DE TIEMPOS TODAVÍA</div>
-              <div className="text-dragon-gray3 text-xs">
-                Las métricas se registran a partir de ahora. Hacé una captura completa (motor + etiqueta) y volvé a abrir este panel.
-              </div>
-            </div>
-          )}
-
-          {data && data.sample > 0 && (
+          {data && (
             <>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
-                <SummaryCard label="Procedimientos" value={data.sample} tone="blue" />
-                <SummaryCard label="OK" value={data.ok} tone="green" />
-                <SummaryCard label="NG" value={data.ng} tone="red" />
+                <SummaryCard label="Sesiones en base" value={data.total_sessions ?? data.sample} tone="blue" />
+                <SummaryCard label="OK" value={data.total_ok ?? data.ok} tone="green" />
+                <SummaryCard label="NG" value={data.total_ng ?? data.ng} tone="red" />
                 <SummaryCard label="Prom. procedimiento" value={fmtMs(avgStage?.avg_ms)} tone="yellow" />
               </div>
 
-              <section>
-                <SectionTitle>Promedios por etapa</SectionTitle>
-                <div className="space-y-2.5">
-                  {stages.filter((s) => s.key !== 'total_ms').map((s) => (
-                    <div key={s.key}>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[11px] text-dragon-gray uppercase tracking-wider">{s.label}</span>
-                        <span className="text-[10px] font-mono text-dragon-fg">
-                          {s.avg_ms === null ? '—' : `${fmtMs(s.avg_ms)}`}
-                          {s.count > 0 && (
-                            <span className="text-dragon-gray3 ml-2">
-                              min {fmtMs(s.min_ms)} · max {fmtMs(s.max_ms)} · n={s.count}
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                      <div className="h-2 w-full rounded-full bg-dragon-input overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-500"
-                          style={{
-                            width: s.avg_ms && maxAvg ? `${Math.max(3, (s.avg_ms / maxAvg) * 100)}%` : '0%',
-                            backgroundColor: STAGE_META[s.key]?.color || '#87a987',
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+              {data.sample < (data.total_sessions ?? 0) && (
+                <div className="rounded border border-dragon-yellow/40 bg-dragon-yellow/10 px-3 py-2 text-[11px] text-dragon-yellow leading-relaxed">
+                  Hay {data.total_sessions} sesiones en la base; {data.sample} tienen tiempos por etapa.
+                  Los tiempos se registran desde esta versión, así que las sesiones anteriores no los tienen.
                 </div>
-              </section>
-
-              {last && (
-                <section>
-                  <SectionTitle>
-                    Roadmap del último procedimiento
-                    <span className="ml-2 text-[9px] text-dragon-gray3 normal-case tracking-normal">
-                      {last.timestamp ? new Date(last.timestamp).toLocaleString() : ''}
-                    </span>
-                  </SectionTitle>
-                  <div className="rounded-lg border border-dragon-border bg-dragon-input/30 p-3">
-                    <div className="flex items-center justify-between mb-2">
-                      <MatchBadge value={last.match_result} />
-                      <div className="text-[10px] text-dragon-gray2">
-                        Total <span className="font-mono font-bold text-dragon-fg ml-1">{fmtMs(last.total_ms)}</span>
-                      </div>
-                    </div>
-                    <StackedBar timings={last.timings} total={last.total_ms} height="h-5" />
-                    <Legend timings={last.timings} total={last.total_ms} />
-                  </div>
-                </section>
               )}
 
-              <section>
-                <SectionTitle>Últimos procedimientos</SectionTitle>
-                <div className="rounded-lg border border-dragon-border overflow-hidden">
-                  <div className="grid grid-cols-[auto_1fr_auto] gap-3 px-3 py-2 bg-dragon-input/40 text-[9px] uppercase tracking-wider text-dragon-gray2 border-b border-dragon-border">
-                    <span>Match</span>
-                    <span>Tiempos</span>
-                    <span className="text-right">Total</span>
-                  </div>
-                  <div className="divide-y divide-dragon-border/40 max-h-[280px] overflow-auto">
-                    {recent.map((r) => (
-                      <div key={r.id} className="grid grid-cols-[auto_1fr_auto] gap-3 items-center px-3 py-2">
-                        <div className="flex flex-col items-start gap-0.5">
-                          <MatchBadge value={r.match_result} small />
-                          <span className="text-[8px] text-dragon-gray3 font-mono whitespace-nowrap">
-                            {r.timestamp ? new Date(r.timestamp).toLocaleTimeString() : ''}
-                          </span>
-                        </div>
-                        <StackedBar timings={r.timings} total={r.total_ms} height="h-3" />
-                        <span className="text-[10px] font-mono text-dragon-fg text-right whitespace-nowrap">{fmtMs(r.total_ms)}</span>
-                      </div>
-                    ))}
+              {data.sample === 0 ? (
+                <div className="py-10 px-6 text-center">
+                  <div className="text-dragon-gray2 text-sm tracking-widest mb-1">SIN TIEMPOS POR ETAPA TODAVÍA</div>
+                  <div className="text-dragon-gray3 text-xs leading-relaxed">
+                    Los totales de arriba ya se leen de la base. Para ver el roadmap de tiempos,
+                    hacé una captura completa nueva (motor + etiqueta) o volvé a abrir el panel después de la próxima.
                   </div>
                 </div>
-              </section>
+              ) : (
+                <>
+                  <section>
+                    <SectionTitle>Promedios por etapa</SectionTitle>
+                    <div className="space-y-2.5">
+                      {stages.filter((s) => s.key !== 'total_ms').map((s) => (
+                        <div key={s.key}>
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-[11px] text-dragon-gray uppercase tracking-wider">{s.label}</span>
+                            <span className="text-[10px] font-mono text-dragon-fg">
+                              {s.avg_ms === null ? '—' : `${fmtMs(s.avg_ms)}`}
+                              {s.count > 0 && (
+                                <span className="text-dragon-gray3 ml-2">
+                                  min {fmtMs(s.min_ms)} · max {fmtMs(s.max_ms)} · n={s.count}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-dragon-input overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{
+                                width: s.avg_ms && maxAvg ? `${Math.max(3, (s.avg_ms / maxAvg) * 100)}%` : '0%',
+                                backgroundColor: STAGE_META[s.key]?.color || '#87a987',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  {last && (
+                    <section>
+                      <SectionTitle>
+                        Roadmap del último procedimiento
+                        <span className="ml-2 text-[9px] text-dragon-gray3 normal-case tracking-normal">
+                          {last.timestamp ? new Date(last.timestamp).toLocaleString() : ''}
+                        </span>
+                      </SectionTitle>
+                      <div className="rounded-lg border border-dragon-border bg-dragon-input/30 p-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <MatchBadge value={last.match_result} />
+                          <div className="text-[10px] text-dragon-gray2">
+                            Total <span className="font-mono font-bold text-dragon-fg ml-1">{fmtMs(last.total_ms)}</span>
+                          </div>
+                        </div>
+                        <StackedBar timings={last.timings} total={last.total_ms} height="h-5" />
+                        <Legend timings={last.timings} total={last.total_ms} />
+                      </div>
+                    </section>
+                  )}
+
+                  <section>
+                    <SectionTitle>Últimos procedimientos</SectionTitle>
+                    <div className="rounded-lg border border-dragon-border overflow-hidden">
+                      <div className="grid grid-cols-[auto_1fr_auto] gap-3 px-3 py-2 bg-dragon-input/40 text-[9px] uppercase tracking-wider text-dragon-gray2 border-b border-dragon-border">
+                        <span>Match</span>
+                        <span>Tiempos</span>
+                        <span className="text-right">Total</span>
+                      </div>
+                      <div className="divide-y divide-dragon-border/40 max-h-[280px] overflow-auto">
+                        {recent.map((r) => (
+                          <div key={r.id} className="grid grid-cols-[auto_1fr_auto] gap-3 items-center px-3 py-2">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <MatchBadge value={r.match_result} small />
+                              <span className="text-[8px] text-dragon-gray3 font-mono whitespace-nowrap">
+                                {r.timestamp ? new Date(r.timestamp).toLocaleTimeString() : ''}
+                              </span>
+                            </div>
+                            <StackedBar timings={r.timings} total={r.total_ms} height="h-3" />
+                            <span className="text-[10px] font-mono text-dragon-fg text-right whitespace-nowrap">{fmtMs(r.total_ms)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+                </>
+              )}
             </>
           )}
         </div>

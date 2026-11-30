@@ -3,6 +3,7 @@ import logging
 from statistics import mean
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -56,6 +57,21 @@ def get_metrics(limit: int = Query(50, ge=1, le=500), db: Session = Depends(get_
         .all()
     )
 
+    # Totales de TODO lo que hay en la base (independiente de si tiene tiempos).
+    total_sessions = db.query(func.count(ValidationSession.id)).scalar() or 0
+    total_ok = (
+        db.query(func.count(ValidationSession.id))
+        .filter(ValidationSession.match_result.is_(True))
+        .scalar()
+        or 0
+    )
+    total_ng = (
+        db.query(func.count(ValidationSession.id))
+        .filter(ValidationSession.match_result.is_(False))
+        .scalar()
+        or 0
+    )
+
     recent = []
     for row in rows:
         data = _parse_timings(row.timings_json)
@@ -98,6 +114,9 @@ def get_metrics(limit: int = Query(50, ge=1, le=500), db: Session = Depends(get_
         "sample": len(recent),
         "ok": ok,
         "ng": ng,
+        "total_sessions": total_sessions,
+        "total_ok": total_ok,
+        "total_ng": total_ng,
         "stages": stages,
         "recent": recent,
     }
