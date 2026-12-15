@@ -65,10 +65,12 @@ export default function useValidation({ results, currentFrame, done, processing,
       const res = await axios.post(`${API_BASE}/api/v1/inspect-label`, form, { timeout: 30000 })
       const labelMs = Math.round(performance.now() - tInspect)
       if (res.data.success && res.data.data) {
-        const labelText = res.data.data.judged_text || res.data.data.ocr_text || ''
+        const labelText = res.data.data.ocr_text || res.data.data.judged_text || ''
         const barcodeTextVal = res.data.data.barcode_text || ''
-        const labelNumber = barcodeTextVal || labelText
-        const { match, similarity } = _computeMatch(labelNumber, motorFirstText)
+        const { match, similarity } = _combineMatch(
+          _computeMatch(labelText, motorFirstText),
+          barcodeTextVal ? _computeMatch(barcodeTextVal, motorFirstText) : null,
+        )
         setLabelRecordId(res.data.data.id)
         setLabelImageUrl(res.data.data.image_url)
         setBarcodeText(barcodeTextVal)
@@ -78,7 +80,7 @@ export default function useValidation({ results, currentFrame, done, processing,
           axios.post(`${API_BASE}/api/v1/session/save`, {
             label_id: res.data.data.id, motor_id: motorFirstRecordId,
             source: res.data.data.source || '', barcode_text: barcodeTextVal,
-            judged_text: res.data.data.judged_text || labelText, ocr_text: labelText,
+            judged_text: labelText, ocr_text: labelText,
             motor_text: motorFirstText, match_result: match, similarity,
             label_image_url: res.data.data.image_url, motor_image_url: motorFirstImageUrl,
             timings: { flow: 'archivos', deteccion_etiqueta_ms: labelMs },
@@ -123,10 +125,12 @@ export default function useValidation({ results, currentFrame, done, processing,
       if (!labRes.data.success || !labRes.data.data) {
         throw new Error('No se pudo procesar la imagen de la etiqueta')
       }
-      const labelText = labRes.data.data.judged_text || labRes.data.data.ocr_text || ''
+      const labelText = labRes.data.data.ocr_text || labRes.data.data.judged_text || ''
       const barcodeTextVal = labRes.data.data.barcode_text || ''
-      const labelNumber = barcodeTextVal || labelText
-      const { match, similarity } = _computeMatch(labelNumber, motorText)
+      const { match, similarity } = _combineMatch(
+        _computeMatch(labelText, motorText),
+        barcodeTextVal ? _computeMatch(barcodeTextVal, motorText) : null,
+      )
 
       setLabelRecordId(labRes.data.data.id)
       setLabelImageUrl(labRes.data.data.image_url)
@@ -140,7 +144,7 @@ export default function useValidation({ results, currentFrame, done, processing,
       axios.post(`${API_BASE}/api/v1/session/save`, {
         label_id: labRes.data.data.id, motor_id: motorId,
         source: labRes.data.data.source || '', barcode_text: barcodeTextVal,
-        judged_text: labRes.data.data.judged_text || labelText, ocr_text: labelText,
+        judged_text: labelText, ocr_text: labelText,
         motor_text: motorText, match_result: match, similarity,
         label_image_url: labRes.data.data.image_url, motor_image_url: motorImg,
         timings: {
@@ -199,35 +203,24 @@ export default function useValidation({ results, currentFrame, done, processing,
   }
 }
 
-function _normalizeNumber(t) {
-  if (!t) return ''
-  const upper = String(t).toUpperCase()
-    .replace(/O/g, '0').replace(/I/g, '1').replace(/L/g, '1')
-  const clean = upper.replace(/\b(?:ETIQUETA|MOTOR|CHASIS|SERIAL|NUMERO|NRO|CODIGO|COD|BARCODE|MODELO|OK|NG)\b/g, ' ')
-  return clean.replace(/[^A-Z0-9]/g, '')
-}
-
-function _lcs(a, b) {
-  const m = a.length, n = b.length
-  const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0))
-  let best = 0, end = 0
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (a[i - 1] === b[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1] + 1
-        if (dp[i][j] > best) { best = dp[i][j]; end = i }
-      }
-    }
-  }
-  return a.slice(end - best, end)
-}
-
+// Igualdad EXACTA: el motor es la fuente de verdad. Espacios internos,
+// mayúsculas/minúsculas, asteriscos y símbolos son significativos.
 function _computeMatch(etiquetaNumber, motorNumber) {
-  const a = _normalizeNumber(motorNumber)   // motor = fuente de verdad
-  const b = _normalizeNumber(etiquetaNumber)
+  const a = String(motorNumber ?? '').trim()
+  const b = String(etiquetaNumber ?? '').trim()
   if (!a || !b) return { match: null, similarity: 0 }
-  if (b.includes(a)) return { match: true, similarity: 1 }
-  const lcs = _lcs(a, b)
-  const similarity = a.length ? lcs.length / a.length : 0
-  return { match: false, similarity }
+  return a === b ? { match: true, similarity: 1 } : { match: false, similarity: 0 }
+}
+
+// Combina la verificación del texto de la etiqueta y del código de barras
+// (si existe): ambas deben coincidir exactamente con el motor.
+function _combineMatch(labelRes, barcodeRes) {
+  const checks = [labelRes?.match, barcodeRes?.match].filter((m) => m !== null && m !== undefined)
+  if (!checks.length) return { match: null, similarity: 0 }
+  return {
+    match: checks.every((m) => m === true),
+    similarity: labelRes?.match !== null && labelRes?.match !== undefined
+      ? labelRes.similarity
+      : (barcodeRes?.similarity || 0),
+  }
 }

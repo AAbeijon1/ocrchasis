@@ -167,17 +167,16 @@ async def inspect_label(file: UploadFile = File(...), db: Session = Depends(get_
     judged_text = barcode_text or ""
     barcode_validated = False
     if barcode_text and ocr_text:
-        a = barcode_text.replace(" ", "").replace("\t", "")
-        b = ocr_text.replace(" ", "").replace("\t", "")
-        if a == b or (len(a) > 0 and a in b):
+        a = barcode_text.strip()
+        b = ocr_text.strip()
+        if a == b:
             judged_text = barcode_text
             barcode_validated = True
-            log.info("inspect_label: barcode matches OCR, validated")
+            log.info("inspect_label: barcode matches OCR exactly, validated")
         else:
             if label_bbox:
                 judged_text = judge_barcode(frame, label_bbox, barcode_text, ocr_text)
-                judged_clean = judged_text.replace(" ", "").replace("\t", "")
-                barcode_validated = (judged_clean == a) or (a in judged_clean)
+                barcode_validated = judged_text.strip() == a
                 log.info(f"inspect_label: judge='{judged_text}', validated={barcode_validated}")
             else:
                 barcode_validated = False

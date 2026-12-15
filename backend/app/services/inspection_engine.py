@@ -308,7 +308,9 @@ class InspectionEngine:
                 return
 
             self.label_text = label_text
-            self.barcode_text = ""
+            # La etiqueta y el barcode impresos llevan exactamente el motor.
+            from app.services.label_text import normalize_motor
+            self.barcode_text = normalize_motor(self.motor_text)[0]
             self._etiqueta_img = self._frozen
             self.message = f"ETIQUETA OK ({label_text})"
             motor = self.motor_text

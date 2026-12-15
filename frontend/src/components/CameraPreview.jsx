@@ -498,20 +498,16 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
                   <div className="mt-1 text-[10px] text-dragon-gray3 font-mono">similitud {(result.similarity * 100).toFixed(0)}%</div>
                 )}
                 {result.match === false && (
-                  result.printed === false ? (
-                    <div className="mt-2 text-[11px] font-bold text-dragon-red bg-dragon-red/10 border border-dragon-red/40 rounded px-2 py-1">
-                      NO SE PUDO IMPRIMIR · Tocá IMPRIMIR o revisá la impresora
-                    </div>
-                  ) : (
-                    <div className="mt-2 text-[11px] font-bold text-dragon-yellow">ETIQUETA ENVIADA A IMPRIMIR</div>
-                  )
+                  <div className="mt-2 text-[11px] font-bold text-dragon-yellow bg-dragon-yellow/10 border border-dragon-yellow/40 rounded px-2 py-1">
+                    LA ETIQUETA NO COINCIDE (espacio o carácter distinto) · IMPRIMÍ LA ETIQUETA CORREGIDA
+                  </div>
                 )}
                 <div className="mt-3 flex gap-2">
                   <button onClick={handleReset} className="flex-1 h-10 rounded-md text-[11px] font-bold tracking-wider bg-dragon-border text-dragon-gray2 border border-dragon-border hover:bg-dragon-border2">
                     NUEVA CAPTURA
                   </button>
                   <button onClick={handlePrintResult} className="flex-1 h-10 rounded-md text-[11px] font-bold tracking-wider bg-dragon-green/15 text-dragon-green border border-dragon-green/60 hover:bg-dragon-green/25">
-                    IMPRIMIR ETIQUETA
+                    {result.match === false ? 'IMPRIMIR ETIQUETA SIN ESPACIO' : 'IMPRIMIR ETIQUETA'}
                   </button>
                 </div>
               </div>

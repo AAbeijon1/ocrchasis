@@ -1,5 +1,4 @@
 import base64
-import re
 import time
 import httpx
 import cv2
@@ -21,8 +20,9 @@ OCR_PROMPT = (
     "You are reading a serial number stamped on a metal engine plate. "
     "The image shows a close-up of a motorcycle engine block. "
     "There is a green rectangle marking the area with the stamped serial number. "
-    "Read the alphanumeric characters that are physically engraved or stamped into the metal. "
-    "These characters are usually on two lines.\n"
+    "Transcribe the characters EXACTLY as they are engraved or stamped into the metal, "
+    "preserving every character: spaces, upper/lowercase, asterisks and symbols. "
+    "Do not insert or remove characters. Do not normalize case.\n"
     "Respond with ONLY the serial number characters. Example: 152FMH 26A75691\n"
     "If you cannot read any characters, respond with an empty string."
 )
@@ -32,11 +32,12 @@ OCR_PROMPT = (
 COMBINED_MOTOR_PROMPT = (
     "You are an industrial OCR assistant. The image shows a motorcycle engine and may contain "
     "up to 4 panels arranged in a grid (2x2). Each panel is a close-up with a green rectangle. "
-    "Read the alphanumeric serial number that is physically stamped/engraved into the metal plate "
-    "inside the green rectangle (these characters are usually on two lines).\n"
+    "Transcribe the serial number that is physically stamped/engraved into the metal plate "
+    "inside the green rectangle, EXACTLY as it appears: preserve every space, upper/lowercase, "
+    "asterisk and symbol, without inserting or removing characters.\n"
     "If a panel shows a paper label, sticker, barcode, or background instead of a metal plate with "
     "a stamped serial number, ignore that panel.\n"
-    "Respond with ONLY the alphanumeric serial number characters. Example: 152FMH 26A75691\n"
+    "Respond with ONLY the serial number characters. Example: 152FMH 26A75691\n"
     "If no panel shows a readable stamped serial number, respond with an empty string."
 )
 
@@ -97,12 +98,10 @@ def _prepare_collage_data_url(frames, bbox, cell_side=640):
 
 
 def _clean_serial(result: str) -> str:
-    clean = result.replace("\n", " ").strip().replace(" ", "")
+    clean = result.replace("\r", " ").replace("\n", " ").strip()
     if len(clean) > 30:
         return ""
     if len(set(clean)) <= 2 and len(clean) > 5:
-        return ""
-    if re.match(r"^[0-9]+$", clean):
         return ""
     return clean
 
@@ -198,13 +197,10 @@ def read_motor_number(frame: np.ndarray, bbox: dict) -> str:
         data_url,
         max_tokens=64,
     )
-    clean = result.replace("\n", " ").strip()
-    clean = clean.replace(" ", "")
+    clean = result.replace("\r", " ").replace("\n", " ").strip()
     if len(clean) > 30:
         return ""
     if len(set(clean)) <= 2 and len(clean) > 5:
-        return ""
-    if re.match(r"^[0-9]+$", clean):
         return ""
     return clean
 
@@ -244,7 +240,8 @@ def extract_motor_number(frame: np.ndarray, bbox: dict) -> str:
 LABEL_OCR_PROMPT = (
     "You are reading a paper label or sticker attached to a motorcycle engine. "
     "The image shows a white or light-gray label with printed text and possibly a barcode. "
-    "Read ALL the alphanumeric text visible on the label (model numbers, serial numbers, etc.). "
+    "Transcribe the printed serial text EXACTLY as it appears: preserve every space, "
+    "upper/lowercase, asterisk and symbol. Do not insert or remove characters. "
     "Ignore the barcode lines and read only the human-readable characters.\n"
     "Respond with ONLY the text characters. "
     "If you cannot read any characters, respond with an empty string."
@@ -270,11 +267,11 @@ def read_label_text(frame: np.ndarray, bbox: dict) -> str:
 LABEL_COLLAGE_PROMPT = (
     "You are reading the identification number printed on a paper label or sticker attached to a "
     "motorcycle engine. The image may contain up to 4 panels arranged in a grid (2x2). Each panel "
-    "is a close-up with a green rectangle around the label. Read the serial number printed in "
-    "human-readable text on the label inside the green rectangle (the main alphanumeric code, "
-    "usually the largest characters).\n"
-    "Ignore barcode lines, logos, model names, or decorative text.\n"
-    "Respond with ONLY the alphanumeric serial number characters. Example: 26A75691\n"
+    "is a close-up with a green rectangle around the label. Transcribe the serial number printed on "
+    "the label inside the green rectangle EXACTLY as it appears, preserving every space, "
+    "upper/lowercase, asterisk and symbol, without inserting or removing characters.\n"
+    "Ignore barcode lines, logos, or decorative text.\n"
+    "Respond with ONLY the serial number characters. Example: 26A75691\n"
     "If no readable printed serial number is present, respond with an empty string."
 )
 
@@ -289,12 +286,12 @@ def read_label_collage(frames, bbox: dict) -> str:
         return ""
     result = _call_model(
         LABEL_COLLAGE_PROMPT,
-        "Read the printed serial number on the label. Respond with ONLY the alphanumeric characters, "
-        "or an empty string if none is readable.",
+        "Read the printed serial number on the label exactly as printed. Respond with ONLY the "
+        "characters, preserving spaces and case, or an empty string if none is readable.",
         data_url,
         max_tokens=64,
     )
-    clean = result.replace("\n", " ").strip().replace(" ", "")
+    clean = result.replace("\r", " ").replace("\n", " ").strip()
     if len(clean) > 30:
         return ""
     if len(set(clean)) <= 2 and len(clean) > 5:

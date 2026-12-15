@@ -18,11 +18,26 @@ router = APIRouter(prefix="/api/v1", tags=["inspection"])
 @router.post("/session/save")
 def save_session(req: SaveSessionRequest, db: Session = Depends(get_db)):
     try:
+        # El servidor es la autoridad: recalcula la igualdad exacta motor==etiqueta
+        # (y motor==código de barras si hay barcode), sin confiar en el cliente.
+        from app.services.match_service import compute_match
+        motor = (req.motor_text or "").strip()
+        label = (req.ocr_text or req.judged_text or "").strip()
+        barcode = (req.barcode_text or "").strip()
+        label_res = compute_match(motor, label)
+        barcode_res = compute_match(motor, barcode)
+        checks = [r["match"] for r in (label_res, barcode_res) if r["match"] is not None]
+        match_result = bool(all(checks)) if checks else None
+        similarity = (
+            label_res["similarity"]
+            if label_res["match"] is not None
+            else barcode_res["similarity"]
+        )
         session = ValidationSession(
             id=str(uuid.uuid4()), label_id=req.label_id, motor_id=req.motor_id,
             source=req.source, barcode_text=req.barcode_text, judged_text=req.judged_text,
             ocr_text=req.ocr_text, motor_text=req.motor_text,
-            match_result=req.match_result, similarity=req.similarity,
+            match_result=match_result, similarity=similarity,
             label_image_url=req.label_image_url, motor_image_url=req.motor_image_url,
             timings_json=json.dumps(req.timings) if req.timings else None,
         )
@@ -112,7 +127,7 @@ def get_sessions_report(
 
             # 2. Fallback: compute from OCR text (works when label+motor records are paired)
             if match_result is None and label_text and motor_text:
-                label_number = (label or {}).get("judged_text") or label_text or (label or {}).get("barcode_text")
+                label_number = label_text or (label or {}).get("judged_text") or (label or {}).get("barcode_text")
                 from app.services.match_service import compute_match
                 res = compute_match(motor_text, label_number)
                 match_result = res["match"]

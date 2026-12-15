@@ -158,9 +158,13 @@ async def manual_save(
         return {"success": False, "error": "Falta el texto del motor o etiqueta"}
 
     from app.services.match_service import compute_match
+    from app.services.label_text import normalize_motor
     res = compute_match(motor_text, etiqueta_text)
     similarity = res["similarity"]
     match = res["match"]
+    # La etiqueta y el código de barras llevan EXACTAMENTE el número del motor
+    # (fuente de verdad), preservando espacios, mayúsculas y símbolos.
+    barcode_value = normalize_motor(motor_text)[0]
 
     record_id = str(uuid.uuid4())
     out_dir = Path(OUTPUT_DIR) / record_id
@@ -181,7 +185,7 @@ async def manual_save(
         etiqueta_record = InspectionRecord(
             id=str(uuid.uuid4()), timestamp=now, source=src,
             image_path=str(out_dir / "etiqueta.jpg"),
-            label_text=etiqueta_text, barcode_text="",
+            label_text=etiqueta_text, barcode_text=barcode_value,
             judged_text=etiqueta_text, match_status=match,
         )
         db.add(motor_record)
@@ -190,7 +194,7 @@ async def manual_save(
         session = ValidationSession(
             id=session_id, timestamp=now, source=src,
             label_id=etiqueta_record.id, motor_id=motor_record.id,
-            barcode_text="", judged_text=etiqueta_text, ocr_text=etiqueta_text,
+            barcode_text=barcode_value, judged_text=etiqueta_text, ocr_text=etiqueta_text,
             motor_text=motor_text, match_result=match, similarity=similarity,
             label_image_url=build_image_url(str(out_dir / "etiqueta.jpg")),
             motor_image_url=build_image_url(str(out_dir / "motor.jpg")),
@@ -198,19 +202,9 @@ async def manual_save(
         )
         db.add(session)
         db.commit()
-        # NG: imprimir la etiqueta con el NÚMERO DE MOTOR (fuente de verdad),
-        # no con el texto de la etiqueta mala.
+        # En NG no se imprime automáticamente: el operario decide con el botón
+        # "IMPRIMIR ETIQUETA" (que imprime siempre el número de motor exacto).
         printed = False
-        if match is False:
-            try:
-                from app.services.zebra_print import print_zebra_label
-                t_print = time.perf_counter()
-                printed = print_zebra_label(motor_text, motor_text)
-                timings_data["impresion_ms"] = round(
-                    (time.perf_counter() - t_print) * 1000, 1
-                )
-            except Exception as pe:
-                log.warning("manual_save print failed: %s", pe)
         server_ms = round((time.perf_counter() - t_req) * 1000, 1)
         timings_data["flow"] = timings_data.get("flow") or "manual"
         try:
@@ -237,6 +231,7 @@ async def manual_save(
             "motor_image_url": build_image_url(str(out_dir / "motor.jpg")),
             "etiqueta_image_url": build_image_url(str(out_dir / "etiqueta.jpg")),
             "do_print": (match is False),
+            "needs_print": (match is False),
             "printed": printed,
             "timings": timings_data,
         }

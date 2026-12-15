@@ -363,8 +363,8 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
             <div className="px-5 py-3 border-t border-dragon-border bg-dragon-input/20 shrink-0 space-y-2">
               <div className="flex flex-wrap gap-x-6 gap-y-1.5 text-[11px]">
                 <div>
-                  <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">TEXTO:</span>
-                  <span className="ml-2 font-mono text-dragon-fg">{detailItem.ocr_text || detailItem.judged_text || '-'}</span>
+                  <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">CODIGO DE BARRAS:</span>
+                  <span className="ml-2 font-mono text-dragon-fg">{detailItem.barcode_text || detailItem.motor_text || '-'}</span>
                 </div>
                 <div>
                   <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">MOTOR:</span>
@@ -372,14 +372,8 @@ export default function ReportTable({ sessions, onRefresh, onSelect, refreshing 
                 </div>
                 <div>
                   <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">ETIQUETA:</span>
-                  <span className="ml-2 font-mono text-dragon-yellow">{detailItem.judged_text || detailItem.ocr_text || detailItem.barcode_text || '-'}</span>
+                  <span className="ml-2 font-mono text-dragon-yellow">{detailItem.ocr_text || detailItem.judged_text || detailItem.barcode_text || '-'}</span>
                 </div>
-                {detailItem.barcode_text && (
-                  <div>
-                    <span className="text-dragon-gray2 uppercase tracking-wider text-[9px]">BARRAS:</span>
-                    <span className="ml-2 font-mono text-dragon-gray3">{detailItem.barcode_text}</span>
-                  </div>
-                )}
               </div>
               <div className="flex items-center justify-end pt-1">
                 <button

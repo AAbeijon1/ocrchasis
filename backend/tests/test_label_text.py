@@ -20,8 +20,14 @@ class NormalizeMotorTest(unittest.TestCase):
     def test_fullwidth_asterisk_omitted(self):
         self.assertEqual(normalize_motor("＊123＊"), ("123", ["＊", "＊"]))
 
-    def test_internal_space_removed_asterisks_kept(self):
-        self.assertEqual(normalize_motor("*12 3*"), ("*123*", []))
+    def test_internal_space_preserved(self):
+        self.assertEqual(normalize_motor("*12 3*"), ("*12 3*", []))
+
+    def test_internal_space_preserved_exact(self):
+        self.assertEqual(normalize_motor("Z288MW CT107795"), ("Z288MW CT107795", []))
+
+    def test_case_preserved(self):
+        self.assertEqual(normalize_motor("AbC123"), ("AbC123", []))
 
     def test_single_asterisk_not_balanced(self):
         self.assertEqual(normalize_motor("123*"), ("123*", []))
@@ -32,8 +38,8 @@ class NormalizeMotorTest(unittest.TestCase):
     def test_non_ascii_letters_omitted(self):
         self.assertEqual(normalize_motor("ñÁ123"), ("123", ["ñ", "Á"]))
 
-    def test_whitespace_removed(self):
-        self.assertEqual(normalize_motor(" A B\tC\n1 "), ("ABC1", []))
+    def test_outer_whitespace_trimmed_and_layout_whitespace_removed(self):
+        self.assertEqual(normalize_motor(" A B\tC\n1 "), ("A BC1", []))
 
     def test_no_ocr_substitution(self):
         self.assertEqual(normalize_motor("1O0I1L"), ("1O0I1L", []))
