@@ -371,13 +371,9 @@ export default function CameraPreview({ onClose, rtspUrl: rtspUrlProp, onRtspUrl
     previewShownAtRef.current = 0
   }, [])
 
-  // Modo lector: tras mostrar el resultado un instante, resetea solo a la
-  // siguiente captura (sin tocar nada) para no cachear la detección anterior.
-  useEffect(() => {
-    if (!readerMode || stage !== 'result' || !result) return
-    const t = setTimeout(handleReset, 4000)
-    return () => clearTimeout(t)
-  }, [readerMode, stage, result, handleReset])
+  // Regla UX: ninguna pantalla que requiera una acción del usuario se cierra
+  // por tiempo. El resultado OK/NG queda visible hasta que el operario toque
+  // NUEVA CAPTURA / IMPRIMIR / CERRAR.
 
   const goToCamera = useCallback(() => {
     pickedRef.current = null
