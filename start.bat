@@ -21,9 +21,12 @@ timeout /t 1 /nobreak >nul
 
 call limpiar.bat
 
-REM --- Usar Python del hermes venv ---
-set HERMES_PYTHON=C:\Users\usuario\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe
-if not exist "%HERMES_PYTHON%" set HERMES_PYTHON=python
+REM --- Usar Python del entorno virtual local si existe; si no, python del PATH ---
+if exist ".venv\Scripts\python.exe" (
+    set HERMES_PYTHON=.venv\Scripts\python.exe
+) else (
+    set HERMES_PYTHON=python
+)
 
 echo [BACKEND] Arrancando API en http://localhost:%PORT%
 start /B "" "%HERMES_PYTHON%" backend\app\main.py

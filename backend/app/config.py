@@ -34,7 +34,7 @@ ETIQUETA_CONFIDENCE = float(os.getenv("ETIQUETA_CONFIDENCE", "0.15"))
 COOLDOWN_SEC = float(os.getenv("COOLDOWN_SEC", "2.0"))
 
 # Impresora Zebra (ZPL por TCP raw, puerto 9100)
-ZEBRA_HOST = os.getenv("ZEBRA_HOST", "localhost")
+ZEBRA_HOST = os.getenv("ZEBRA_HOST", "")
 ZEBRA_PORT = int(os.getenv("ZEBRA_PORT", "9100"))
 # Medidas reales del rollo (medidas a mano por el usuario):
 #  ancho 5,35cm | alto 2,5cm | gap (área no imprimible) 0,29cm

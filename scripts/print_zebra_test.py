@@ -8,10 +8,11 @@ No requiere dependencias (solo stdlib socket). La etiqueta es 50x25 mm,
 equivalente a 400x200 dots a 203 dpi (8 dots/mm).
 """
 
+import os
 import socket
 
-HOST = "localhost"
-PORT = 9100
+HOST = os.getenv("ZEBRA_HOST", "localhost")
+PORT = int(os.getenv("ZEBRA_PORT", "9100"))
 
 # 50 mm x 8 = 400 dots de ancho; 25 mm x 8 = 200 dots de alto
 ZPL = (

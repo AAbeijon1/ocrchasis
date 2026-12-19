@@ -742,8 +742,8 @@
    - **WORKFLOW: Actualización de código**
    -
    -   Cada vez que se soliciten cambios, se editan los archivos y se suben
-   -   automáticamente a Git (https://git.example.com/usuario/ocrchasis).
-   -   El usuario solo debe proporcionar su token de Git cuando se le pida.
+   -   al repositorio remoto configurado en git.
+   -   Las credenciales del repositorio se gestionan fuera del código (gestor de credenciales / git credential helper).
    -   Luego, deploy en Docker: git pull && docker compose up -d --build
    -
    - **DESARROLLO LOCAL (start.bat)**
