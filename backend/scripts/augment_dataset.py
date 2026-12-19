@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 TARGET = 500
-SRC = Path(r"C:\Users\usuario\Downloads\filtro")
+SRC = Path(os.getenv("FILTRO_DIR", "filtro"))
 FOLDERS = ["motores", "etiquetas"]
 EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".webp"}
 

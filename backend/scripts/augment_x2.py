@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 TARGET = 999
-SRC_ROOT = Path(r"C:\Users\usuario\Downloads\filtro")
+SRC_ROOT = Path(os.getenv("FILTRO_DIR", "filtro"))
 OUT_ROOT = SRC_ROOT
 
 random.seed(42)

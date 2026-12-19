@@ -219,7 +219,7 @@ def debug_test_detect():
     import cv2
     from app.services.yolo_detector import detect
     from app.config import DETECTION_CONFIDENCE, MODEL_PATH
-    test_folder = Path("uploads")
+    test_folder = Path(os.getenv("TEST_DETECT_DIR", "uploads"))
     images = sorted(test_folder.glob("*.jpeg"))[:5]
     results = []
     for p in images:

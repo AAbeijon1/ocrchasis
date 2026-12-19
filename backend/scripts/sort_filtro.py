@@ -15,7 +15,7 @@ from app.config import MODEL_PATH, DETECTION_CONFIDENCE
 
 def main():
     parser = argparse.ArgumentParser(description="Clasificar imágenes en motores/etiquetas")
-    parser.add_argument("src", nargs="?", default=r"C:\Users\usuario\Downloads\filtro",
+    parser.add_argument("src", nargs="?", default=os.getenv("FILTRO_DIR", "filtro"),
                         help="Carpeta con imágenes")
     parser.add_argument("--auto", action="store_true",
                         help="Modo automático (usa YOLO sin intervención)")
