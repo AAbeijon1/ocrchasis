@@ -1,8 +1,19 @@
 # Motor Inspection · Visión Artificial + LLM para inspección de motores
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
 Sistema full-stack que verifica en tiempo real que el **número de motor grabado en el metal** coincida con el **número de la etiqueta / código de barras** en una línea de montaje. Detecta la región de interés con YOLOv8, lee el serial grabado con OCR multimodal vía LLM, valida el código de barras y, si hay diferencia, genera o imprime la etiqueta correcta en una impresora Zebra.
 
 Proyecto de portfolio: el repositorio incluye código, documentación de arquitectura y pruebas unitarias, sin credenciales ni datos de producción.
+
+---
+
+## Impacto de negocio
+
+- **Automatiza una validación crítica de calidad:** compara el número grabado en el motor con la etiqueta/código de barras sin depender de la lectura visual del operador.
+- **Reduce reprocesos y etiquetas incorrectas:** ante un mismatch, genera e imprime la etiqueta correcta usando el número de motor como fuente de verdad.
+- **Trazabilidad auditable:** conserva sesiones, resultados, tiempos por etapa e historial, con reportes PDF para seguimiento y auditoría.
+- **Operación en planta:** interfaz web y APK Android, preview de cámara, comparación split-screen y flujos por foto, video o RTSP.
 
 ---
 
@@ -222,4 +233,7 @@ El detalle completo y los diagramas de cada flujo están en [`diagrama.md`](./di
 - **Sin secretos versionados**: `.env` está en `.gitignore`; las plantillas usan placeholders. Revisar `backend/.env.example` y las variables de cada entorno.
 - **Datos de runtime fuera de git**: uploads, outputs, dist, modelos `.pt` y artefactos de build están ignorados.
 - **Despliegue**: usar HTTPS en producción (soporte de `SSL_CERTFILE` / `SSL_KEYFILE` en el CMD del Dockerfile) y restringir CORS según el entorno.
-- **Licencia**: proyecto de portfolio; definir licencia antes de redistribuir.
+
+## Licencia
+
+MIT © 2026 Alejandro Abeijón. Ver [`LICENSE`](./LICENSE).
